@@ -1,0 +1,86 @@
+{% extends "docs/base.html" %}
+{% load static %}
+{% block title %}Edit: {{ section.title }} — docs admin{% endblock %}
+{% block meta %}<meta name="robots" content="noindex">{% endblock %}
+{% block body_class %}dx-admin{% endblock %}
+{% block body %}
+<header class="dx-top">
+  <a class="dx-brand" href="{% url 'docs:admin' %}"><img src="{% static 'images/scanx-logo.png' %}" alt="" width="28" height="28"><span>Docs admin</span></a>
+  <nav class="dx-actions" aria-label="Admin actions">
+    <span class="dx-role">{{ request.user.get_username }} · {{ role }}</span>
+    <a class="dx-btn" href="{% url 'docs:admin' %}">← All sections</a>
+    <a class="dx-btn" href="{% url 'docs:page' %}?draft=1#{{ section.slug }}">Preview on page</a>
+  </nav>
+</header>
+
+<main class="dx-admin-main">
+  {% if messages %}
+  <div class="dx-messages" role="status">{% for m in messages %}<p class="dx-alert dx-alert-{{ m.tags }}">{{ m }}</p>{% endfor %}</div>
+  {% endif %}
+
+  <form method="post" class="dx-card dx-form" id="dx-editor-form">
+    {% csrf_token %}
+    <div class="dx-card-head">
+      <h1 class="dx-h2">Edit section</h1>
+      {% if section.has_unpublished_changes %}<span class="dx-tag dx-tag-warn">draft differs from published</span>{% else %}<span class="dx-tag dx-tag-live">published</span>{% endif %}
+    </div>
+    <div class="dx-grid-4">
+      <label>Title <input name="title" value="{{ section.title }}" maxlength="120" required></label>
+      <label>Group <select name="group">{% for k, v in groups %}<option value="{{ k }}" {% if k == section.group %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+      <label>Live data block <select name="live_block">{% for k, v in blocks %}<option value="{{ k }}" {% if k == section.live_block %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+      <label class="dx-switch"><input type="checkbox" name="visible" {% if section.visible %}checked{% endif %}> Visible on /docs</label>
+    </div>
+
+    <div class="dx-editor">
+      <div class="dx-editor-pane">
+        <div class="dx-toolbar" role="toolbar" aria-label="Formatting">
+          <button type="button" data-md="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+          <button type="button" data-md="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+          <button type="button" data-md="h3" title="Heading">H</button>
+          <button type="button" data-md="ul" title="Bulleted list">• List</button>
+          <button type="button" data-md="ol" title="Numbered list">1. List</button>
+          <button type="button" data-md="quote" title="Quote">❝</button>
+          <button type="button" data-md="link" title="Link (Ctrl+K)">Link</button>
+          <button type="button" data-md="table" title="Insert table">Table</button>
+          <button type="button" data-md="code" title="Code">&lt;/&gt;</button>
+          <button type="button" data-md="diagram" title="Insert a Mermaid diagram">Diagram</button>
+        </div>
+        <label class="dx-sr" for="dx-body">Section text (Markdown)</label>
+        <textarea id="dx-body" name="body" spellcheck="true" data-preview-url="{% url 'docs:preview' %}">{{ section.draft_body }}</textarea>
+        <p class="dx-muted dx-small">Formatting shows live on the right. Ctrl+S saves a draft.</p>
+      </div>
+      <div class="dx-editor-pane">
+        <div class="dx-preview-label">Live preview</div>
+        <div class="dx-md dx-preview" id="dx-preview" aria-live="polite">{{ preview_html|safe }}</div>
+      </div>
+    </div>
+
+    <div class="dx-row-actions">
+      <button class="dx-btn" name="action" value="draft">Save draft</button>
+      <button class="dx-btn dx-btn-accent" name="action" value="publish">Publish</button>
+      {% if section.has_unpublished_changes %}<button class="dx-btn" name="action" value="discard" formnovalidate data-confirm="Throw away the draft and go back to the published text?">Discard draft</button>{% endif %}
+      {% if request.user.is_superuser %}<button class="dx-btn dx-btn-danger" type="submit" form="dx-delete" style="margin-left:auto">Delete section</button>{% endif %}
+    </div>
+  </form>
+  {% if request.user.is_superuser %}
+  <form id="dx-delete" method="post" action="{% url 'docs:section_delete' section.id %}" data-confirm="Delete '{{ section.title }}' and its history? This can't be undone.">{% csrf_token %}</form>
+  {% endif %}
+
+  <section class="dx-card" aria-labelledby="ver-h">
+    <h2 id="ver-h">Version history</h2>
+    {% if versions %}
+    <ol class="dx-versions">
+      {% for v in versions %}
+      <li>
+        <span class="dx-tag {% if v.action == 'publish' %}dx-tag-live{% endif %}">{{ v.action }}</span>
+        <time datetime="{{ v.created_at|date:'c' }}">{{ v.created_at|date:"M j, Y H:i" }}</time>
+        <span class="dx-muted">{{ v.created_by|default:"—" }} · {{ v.body|length }} characters</span>
+        <form method="post" action="{% url 'docs:section_restore' section.id v.id %}">{% csrf_token %}<button class="dx-btn dx-btn-sm">Restore as draft</button></form>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}<p class="dx-muted">No saved versions yet. Every save and publish is kept here (last 30).</p>{% endif %}
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{% static 'docs/docs_admin.js' %}?v=1" defer></script>{% endblock %}

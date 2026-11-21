@@ -1,0 +1,132 @@
+{% extends "docs/base.html" %}
+{% load static %}
+{% block title %}Docs admin — {{ conf.product_name }}{% endblock %}
+{% block meta %}<meta name="robots" content="noindex">{% endblock %}
+{% block body_class %}dx-admin{% endblock %}
+{% block body %}
+<header class="dx-top">
+  <a class="dx-brand" href="{% url 'docs:admin' %}"><img src="{% static 'images/scanx-logo.png' %}" alt="" width="28" height="28"><span>Docs admin</span></a>
+  <nav class="dx-actions" aria-label="Admin actions">
+    <span class="dx-role">{{ request.user.get_username }} · {{ role }}</span>
+    <a class="dx-btn" href="{% url 'docs:page' %}">View /docs</a>
+    <a class="dx-btn" href="{% url 'docs:page' %}?draft=1">Preview drafts</a>
+    <form method="post" action="{% url 'docs:logout' %}">{% csrf_token %}<button class="dx-btn" type="submit">Sign out</button></form>
+  </nav>
+</header>
+
+<main class="dx-admin-main">
+  {% if messages %}
+  <div class="dx-messages" role="status">{% for m in messages %}<p class="dx-alert dx-alert-{{ m.tags }}">{{ m }}</p>{% endfor %}</div>
+  {% endif %}
+
+  {# ---------------- Visibility ---------------- #}
+  <section class="dx-card" aria-labelledby="vis-h">
+    <div class="dx-card-head">
+      <h2 id="vis-h">Visibility &amp; schedule</h2>
+      <span class="dx-state dx-state-{{ state }}">{{ state|upper }}</span>
+    </div>
+    <p class="dx-muted">
+      {% if state == "live" %}/docs is public now{% if conf.end_at %} until {{ conf.end_at|date:"M j, Y H:i T" }}{% endif %}.
+      {% elif state == "off" %}/docs is turned off: visitors get a "Not available" page (HTTP 403).
+      {% elif state == "scheduled" %}/docs opens on {{ conf.start_at|date:"M j, Y H:i T" }}. Until then visitors see "Not available".
+      {% else %}The window ended on {{ conf.end_at|date:"M j, Y H:i T" }}. Visitors see "Not available".{% endif %}
+      Admins always see the page.
+    </p>
+
+    <div class="dx-quick">
+      <form method="post" action="{% url 'docs:visibility' %}">{% csrf_token %}<button class="dx-btn dx-btn-accent" name="action" value="on_now">Turn on now</button></form>
+      <form method="post" action="{% url 'docs:visibility' %}">{% csrf_token %}<button class="dx-btn" name="action" value="off_now">Turn off now</button></form>
+      <form method="post" action="{% url 'docs:visibility' %}" class="dx-inline">{% csrf_token %}
+        <label>Open for <input type="number" name="hours" min="0.25" max="2160" step="0.25" value="72" aria-label="Hours"> hours</label>
+        <button class="dx-btn" name="action" value="duration">Start</button>
+      </form>
+      <form method="post" action="{% url 'docs:visibility' %}">{% csrf_token %}<button class="dx-btn" name="action" value="default">Reset to June 10–14</button></form>
+    </div>
+
+    <form method="post" action="{% url 'docs:visibility' %}" class="dx-form dx-grid-2">
+      {% csrf_token %}
+      <label class="dx-switch"><input type="checkbox" name="enabled" {% if conf.enabled %}checked{% endif %}> Visible (master switch)</label>
+      <span class="dx-muted dx-small">Times are in {{ tz }}. Leave a date empty for no limit.</span>
+      <label>Public from <input type="datetime-local" name="start_at" value="{{ start_input }}"></label>
+      <label>Public until <input type="datetime-local" name="end_at" value="{{ end_input }}"></label>
+      <label>Product name <input name="product_name" value="{{ conf.product_name }}" maxlength="80" required></label>
+      <label>Team name (optional) <input name="team_name" value="{{ conf.team_name }}" maxlength="120"></label>
+      <label class="dx-span-2">Tagline <input name="tagline" value="{{ conf.tagline }}" maxlength="200"></label>
+      <div class="dx-span-2"><button class="dx-btn dx-btn-accent" name="action" value="save">Save settings</button>
+        {% if conf.updated_by %}<span class="dx-muted dx-small">Last change by {{ conf.updated_by }}, {{ conf.updated_at|timesince }} ago</span>{% endif %}</div>
+    </form>
+  </section>
+
+  {# ---------------- Sections ---------------- #}
+  <section class="dx-card" aria-labelledby="sec-h">
+    <div class="dx-card-head"><h2 id="sec-h">Sections</h2><span class="dx-muted dx-small">Drag ⠿ to reorder — saved automatically</span></div>
+    <ol class="dx-sortable" data-reorder-url="{% url 'docs:reorder' 'sections' %}">
+      {% for s in sections %}
+      <li class="dx-row" draggable="true" data-id="{{ s.id }}">
+        <span class="dx-handle" aria-hidden="true">⠿</span>
+        <a class="dx-row-title" href="{% url 'docs:section_edit' s.id %}">{{ s.title }}</a>
+        <span class="dx-tag">{{ s.get_group_display }}</span>
+        {% if s.live_block %}<span class="dx-tag dx-tag-live">live: {{ s.live_block }}</span>{% endif %}
+        {% if s.has_unpublished_changes %}<span class="dx-tag dx-tag-warn">unpublished changes</span>{% endif %}
+        {% if not s.visible %}<span class="dx-tag dx-tag-muted">hidden</span>{% endif %}
+        <span class="dx-move">
+          <button type="button" class="dx-btn dx-btn-sm" data-move="up" aria-label="Move {{ s.title }} up">↑</button>
+          <button type="button" class="dx-btn dx-btn-sm" data-move="down" aria-label="Move {{ s.title }} down">↓</button>
+        </span>
+        <a class="dx-btn dx-btn-sm" href="{% url 'docs:section_edit' s.id %}">Edit</a>
+      </li>
+      {% endfor %}
+    </ol>
+    <form method="post" action="{% url 'docs:section_new' %}" class="dx-form dx-inline dx-add">
+      {% csrf_token %}
+      <label>New section <input name="title" placeholder="e.g. Customer stories" maxlength="120" required></label>
+      <label>in <select name="group">{% for k, v in groups %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <button class="dx-btn" type="submit">Add section</button>
+    </form>
+  </section>
+
+  {# ---------------- Team ---------------- #}
+  <section class="dx-card" id="team" aria-labelledby="team-h">
+    <div class="dx-card-head"><h2 id="team-h">Team members</h2><span class="dx-muted dx-small">Photos are cropped to a square and resized automatically</span></div>
+    <ol class="dx-sortable dx-team-admin" data-reorder-url="{% url 'docs:reorder' 'team' %}">
+      {% for m in team %}
+      <li class="dx-row dx-row-member" draggable="true" data-id="{{ m.id }}">
+        <span class="dx-handle" aria-hidden="true">⠿</span>
+        <div class="dx-avatar dx-avatar-sm" style="--hue: {{ m.avatar_hue }}">
+          {% if m.photo %}<img src="{% url 'docs:team_photo' m.id %}?v={{ m.photo_updated_at|date:'U' }}" alt="" width="48" height="48">{% else %}<span>{{ m.initials }}</span>{% endif %}
+        </div>
+        <details class="dx-member-edit">
+          <summary><strong>{{ m.name }}</strong> <span class="dx-muted">· {{ m.role }}{% if m.email %} · {{ m.email }}{% endif %}</span></summary>
+          <form method="post" action="{% url 'docs:team_save' m.id %}" class="dx-form dx-grid-2" data-photo-form>
+            {% csrf_token %}
+            <label>Full name <input name="name" value="{{ m.name }}" maxlength="120" required></label>
+            <label>Role <input name="role" value="{{ m.role }}" maxlength="120" required></label>
+            <label>Email <input name="email" type="email" value="{{ m.email }}" maxlength="254"></label>
+            <label>New photo <input type="file" accept="image/*" data-photo-input></label>
+            <input type="hidden" name="photo_data">
+            {% if m.photo %}<label class="dx-switch"><input type="checkbox" name="remove_photo"> Remove photo</label>{% endif %}
+            <div class="dx-span-2 dx-row-actions">
+              <button class="dx-btn dx-btn-accent" type="submit">Save</button>
+              <button class="dx-btn dx-btn-danger" type="submit" form="del-member-{{ m.id }}">Remove</button>
+            </div>
+          </form>
+          <form id="del-member-{{ m.id }}" method="post" action="{% url 'docs:team_delete' m.id %}" data-confirm="Remove {{ m.name }} from the team?">{% csrf_token %}</form>
+        </details>
+      </li>
+      {% empty %}
+      <li class="dx-muted">No team members yet. Add the first one below.</li>
+      {% endfor %}
+    </ol>
+    <form method="post" action="{% url 'docs:team_add' %}" class="dx-form dx-grid-2 dx-add" data-photo-form>
+      {% csrf_token %}
+      <label>Full name <input name="name" maxlength="120" required></label>
+      <label>Role in scanX <input name="role" maxlength="120" placeholder="e.g. Backend &amp; security checks" required></label>
+      <label>Email <input name="email" type="email" maxlength="254"></label>
+      <label>Photo <input type="file" accept="image/*" data-photo-input></label>
+      <input type="hidden" name="photo_data">
+      <div class="dx-span-2"><button class="dx-btn dx-btn-accent" type="submit">Add member</button> <span class="dx-photo-status dx-muted dx-small"></span></div>
+    </form>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{% static 'docs/docs_admin.js' %}?v=1" defer></script>{% endblock %}

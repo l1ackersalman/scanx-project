@@ -1,0 +1,122 @@
+{% extends "docs/base.html" %}
+{% load static %}
+{% block meta %}
+  <link rel="canonical" href="{{ share_url }}">
+  <meta property="og:title" content="{{ conf.product_name }} — pitch deck &amp; technical docs">
+  <meta property="og:description" content="{{ conf.tagline }}">
+  <meta property="og:type" content="website">
+  {% if state != "live" or draft %}<meta name="robots" content="noindex">{% endif %}
+{% endblock %}
+{% block body %}
+<a href="#dx-main" class="dx-skip">Skip to content</a>
+
+{% if not print_mode %}
+<header class="dx-top">
+  <a class="dx-brand" href="{% url 'docs:page' %}" aria-label="{{ conf.product_name }} docs home">
+    <img src="{% static 'images/scanx-logo.png' %}" alt="" width="28" height="28">
+    <span>{{ conf.product_name }}</span><span class="dx-brand-sub">docs</span>
+  </a>
+  <div class="dx-search" role="search">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="dx-search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs" aria-controls="dx-results">
+    <kbd aria-hidden="true">/</kbd>
+    <div id="dx-results" class="dx-results" role="listbox" hidden></div>
+  </div>
+  <nav class="dx-actions" aria-label="Page actions">
+    <button type="button" class="dx-btn dx-btn-accent" id="dx-present" title="Present the pitch deck (← → to move, Esc to exit)">Present</button>
+    <details class="dx-menu">
+      <summary class="dx-btn">Export</summary>
+      <div class="dx-menu-list">
+        <a href="{% url 'docs:export_pdf' %}">Download PDF</a>
+        <a href="{% url 'docs:export_md' %}">Download Markdown</a>
+        <button type="button" data-copy="{{ share_url }}">Copy share link</button>
+        <button type="button" onclick="window.print()">Print</button>
+      </div>
+    </details>
+    <a class="dx-btn" href="/overview/">Open app</a>
+    {% if is_admin %}<a class="dx-btn" href="{% url 'docs:admin' %}">Admin</a>{% endif %}
+    <button type="button" class="dx-btn dx-icon-btn" id="dx-theme" aria-label="Toggle light and dark theme">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+  </nav>
+</header>
+
+{% if is_admin and state != "live" or draft %}
+<div class="dx-banner" role="status">
+  {% if draft %}Previewing <strong>drafts</strong> — visitors see the published text.{% endif %}
+  {% if state != "live" %}Admin preview: /docs is <strong>{{ state|upper }}</strong> for the public.{% endif %}
+  <a href="{% url 'docs:admin' %}">Change in admin →</a>
+</div>
+{% endif %}
+{% endif %}
+
+<div class="dx-layout">
+  {% if not print_mode %}
+  <nav class="dx-toc" aria-label="Sections">
+    {% for g in groups %}
+    <div class="dx-toc-group">
+      <div class="dx-toc-label">{{ g.label }}</div>
+      <ol>
+        {% for s in g.sections %}<li><a href="#{{ s.obj.slug }}" data-toc="{{ s.obj.slug }}">{{ s.obj.title }}</a></li>{% endfor %}
+      </ol>
+    </div>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
+  <main id="dx-main" class="dx-main">
+    <section class="dx-hero" aria-labelledby="dx-title">
+      <p class="dx-eyebrow">Pitch deck · Technical whitepaper · Live system view</p>
+      <h1 id="dx-title">{{ conf.product_name }}</h1>
+      {% if conf.tagline %}<p class="dx-tagline">{{ conf.tagline }}</p>{% endif %}
+      <p class="dx-meta"><span class="dx-pulse" aria-hidden="true"></span>Numbers on this page are read live from the running system · updated <time datetime="{{ generated_at|date:'c' }}">{{ generated_at|date:"M j, Y H:i T" }}</time></p>
+      {% if kpis %}{% include "docs/_live.html" with data=kpis %}{% endif %}
+      {% if not print_mode %}
+      <div class="dx-hero-paths">
+        <a href="#problem" class="dx-path"><strong>2-minute read</strong><span>The pitch: problem → solution → team</span></a>
+        <a href="#architecture" class="dx-path"><strong>10-minute evaluation</strong><span>Architecture, APIs, data, AI, security</span></a>
+        <a href="/overview/" class="dx-path"><strong>Try it live</strong><span>Run a scan on this server — no sign-up</span></a>
+      </div>
+      {% endif %}
+    </section>
+
+    {% for g in groups %}
+    <div class="dx-group dx-group-{{ g.key }}">
+      <h2 class="dx-group-title">{{ g.label }}</h2>
+      {% for s in g.sections %}
+      <section id="{{ s.obj.slug }}" class="dx-section" data-group="{{ g.key }}" aria-labelledby="h-{{ s.obj.slug }}">
+        <header class="dx-section-head">
+          <span class="dx-kicker">{{ forloop.counter|stringformat:"02d" }}</span>
+          <h2 id="h-{{ s.obj.slug }}">{{ s.obj.title }}</h2>
+          {% if not print_mode %}<a class="dx-anchor" href="#{{ s.obj.slug }}" data-copy-anchor aria-label="Copy link to {{ s.obj.title }}">#</a>{% endif %}
+        </header>
+        {% if s.html %}<div class="dx-md">{{ s.html|safe }}</div>{% endif %}
+        {% if s.live %}{% include "docs/_live.html" with data=s.live %}{% endif %}
+      </section>
+      {% endfor %}
+    </div>
+    {% endfor %}
+
+    <footer class="dx-footer">
+      <span>{{ conf.product_name }} · live documentation</span>
+      {% if not print_mode %}<span><a href="{% url 'docs:export_md' %}">Markdown</a> · <a href="{% url 'docs:export_pdf' %}">PDF</a> · <a href="/mcp/">MCP</a></span>{% endif %}
+    </footer>
+  </main>
+</div>
+
+{% if not print_mode %}
+<div class="dx-present-bar" hidden>
+  <button type="button" class="dx-btn" data-present="prev" aria-label="Previous slide">←</button>
+  <span id="dx-present-count" aria-live="polite"></span>
+  <button type="button" class="dx-btn" data-present="next" aria-label="Next slide">→</button>
+  <button type="button" class="dx-btn" data-present="exit">Exit</button>
+</div>
+<div class="dx-toast" id="dx-toast" role="status" aria-live="polite" hidden></div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>window.__docsDiagrams = {{ has_diagrams|yesno:"true,false" }}; window.__docsPrint = {{ print_mode|yesno:"true,false" }};</script>
+{% if print_mode %}<script>{{ inline_js|safe }}</script>
+{% else %}<script src="{% static 'docs/docs.js' %}?v=1" defer></script>{% endif %}
+{% endblock %}

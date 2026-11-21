@@ -1,0 +1,23 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ conf.product_name|default:"scanX" }} — Docs{% endblock %}</title>
+  <meta name="description" content="{% block description %}{{ conf.tagline }}{% endblock %}">
+  {% block meta %}{% endblock %}
+  {% if not print_mode %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script>try { if (localStorage.getItem('sx-theme') === 'light') document.documentElement.setAttribute('data-theme', 'light'); } catch (e) {}</script>
+  <link rel="stylesheet" href="{% static 'docs/docs.css' %}?v=2">
+  {% else %}
+  <style>{{ inline_css|safe }} html { background: #fff; color-scheme: light; }</style>
+  {% endif %}
+</head>
+<body class="{% block body_class %}{% endblock %}{% if print_mode %} dx-print{% endif %}">
+  {% block body %}{% endblock %}
+  {% block scripts %}{% endblock %}
+</body>
+</html>

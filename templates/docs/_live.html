@@ -1,0 +1,45 @@
+{# One live data block. `data` = docs.live block result; `team`, `conf` for the team grid. #}
+<div class="dx-live" aria-label="Live data">
+  <div class="dx-live-tag"><span class="dx-pulse" aria-hidden="true"></span>Live from this server</div>
+  {% if data.team %}
+    {% if conf.team_name %}<p class="dx-team-name">{{ conf.team_name }}</p>{% endif %}
+    {% if team %}
+    <ul class="dx-team" role="list">
+      {% for m in team %}
+      <li class="dx-member">
+        <div class="dx-avatar" style="--hue: {{ m.avatar_hue }}">
+          {% if m.photo_src %}<img src="{{ m.photo_src }}" alt="Photo of {{ m.name }}" width="160" height="160" loading="lazy">
+          {% else %}<span aria-hidden="true">{{ m.initials }}</span>{% endif %}
+        </div>
+        <div class="dx-member-name">{{ m.name }}</div>
+        <div class="dx-member-role">{{ m.role }}</div>
+        {% if m.email %}<a class="dx-member-email" href="mailto:{{ m.email }}">{{ m.email }}</a>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="dx-muted">Team members haven't been added yet.</p>
+    {% endif %}
+  {% endif %}
+  {% if data.kpis %}
+  <div class="dx-kpis">
+    {% for label, value, hint in data.kpis %}
+    <div class="dx-kpi"><div class="dx-kpi-value">{{ value }}</div><div class="dx-kpi-label">{{ label }}</div>{% if hint %}<div class="dx-kpi-hint">{{ hint }}</div>{% endif %}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% for t in data.tables %}
+  <div class="dx-table-wrap">
+    <table class="dx-table">
+      <caption>{{ t.caption }}</caption>
+      <thead><tr>{% for h in t.headers %}<th scope="col">{{ h }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in t.rows %}
+        <tr>{% for cell in row %}<td>{% if cell.chip %}<span class="dx-chip dx-chip-{{ cell.chip }}">{{ cell.text }}</span>{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+  {% if data.note %}<p class="dx-note">{{ data.note }}</p>{% endif %}
+</div>

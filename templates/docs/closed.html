@@ -1,0 +1,19 @@
+{% extends "docs/base.html" %}
+{% block title %}Not available — {{ conf.product_name }} docs{% endblock %}
+{% block meta %}<meta name="robots" content="noindex">{% endblock %}
+{% block body_class %}dx-center{% endblock %}
+{% block body %}
+<main class="dx-card dx-closed">
+  <p class="dx-eyebrow">{{ conf.product_name }} docs</p>
+  <h1>Not available right now</h1>
+  {% if state == "scheduled" %}
+    <p>This page opens on <strong>{{ conf.start_at|date:"l, F j, Y \a\t H:i T" }}</strong>{% if conf.end_at %} and stays open until <strong>{{ conf.end_at|date:"F j, Y H:i T" }}</strong>{% endif %}.</p>
+  {% elif state == "ended" %}
+    <p>The viewing window ended on <strong>{{ conf.end_at|date:"F j, Y \a\t H:i T" }}</strong>.</p>
+  {% else %}
+    <p>The documentation has been turned off by the team.</p>
+  {% endif %}
+  <p class="dx-muted">The scanX app itself is still open: <a href="/overview/">go to the app</a>.</p>
+  <p class="dx-muted dx-small"><a href="{% url 'docs:login' %}">Team admin sign-in</a></p>
+</main>
+{% endblock %}

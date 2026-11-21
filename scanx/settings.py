@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     # Local apps
     "scanner",
     "core",
+    "docs",
 ]
 
 MIDDLEWARE = [
