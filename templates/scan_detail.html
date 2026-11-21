@@ -26,6 +26,24 @@
   .scan-facts code { font-family: var(--sx-font-mono); font-size: var(--sx-text-xs); }
   .scan-actions { display: flex; flex-wrap: wrap; gap: var(--sx-space-2); margin-left: auto; }
   .scan-actions form { margin: 0; }
+  .checks-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sx-space-3); margin-bottom: var(--sx-space-3); }
+  @media (max-width: 900px) { .checks-grid { grid-template-columns: 1fr; } }
+  .check-card { padding: var(--sx-space-3) var(--sx-space-4); border: 1px solid var(--sx-border); border-radius: var(--sx-radius-card); background: var(--sx-surface); display: grid; gap: var(--sx-space-2); align-content: start; }
+  .check-card form { margin: 0; }
+  .check-name { margin: 0; font-weight: 600; }
+  .check-notes { list-style: none; margin: 0; padding: 0; font-size: var(--sx-text-xs); display: grid; gap: 2px; color: var(--sx-text-secondary); }
+  .check-notes strong { display: inline-block; min-width: 5.5em; color: var(--sx-text-primary); font-weight: 600; }
+  .active-form { display: grid; gap: var(--sx-space-2); }
+  .active-buttons { display: flex; flex-wrap: wrap; gap: var(--sx-space-2); }
+  .export-links { display: flex; align-items: center; gap: var(--sx-space-1); }
+  .notice-inline { margin: 0 0 var(--sx-space-3); padding: var(--sx-space-3) var(--sx-space-4); border: 1px solid var(--sx-border); border-radius: var(--sx-radius-control); background: var(--sx-surface); font-size: var(--sx-text-sm); }
+  .text-danger { color: var(--sx-danger); }
+  .vuln-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sx-space-3); margin-top: var(--sx-space-3); }
+  .shot-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sx-space-3); }
+  .shot-grid li { border: 1px solid var(--sx-border); border-radius: var(--sx-radius-control); background: var(--sx-surface); overflow: hidden; }
+  .shot-grid img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; background: var(--sx-background); }
+  .shot-url { display: block; padding: var(--sx-space-2) var(--sx-space-3) 0; font-family: var(--sx-font-mono); font-size: var(--sx-text-xs); overflow-wrap: anywhere; }
+  .shot-title { display: block; padding: 0 var(--sx-space-3) var(--sx-space-2); font-size: var(--sx-text-xs); color: var(--sx-text-secondary); }
   .download-files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--sx-border); border-radius: var(--sx-radius-card); background: var(--sx-surface); }
   .download-files li { display: flex; flex-wrap: wrap; gap: var(--sx-space-1) var(--sx-space-3); align-items: baseline; padding: var(--sx-space-3) var(--sx-space-4); border-bottom: 1px solid var(--sx-border); font-size: var(--sx-text-sm); }
   .download-files li:last-child { border-bottom: 0; }
@@ -376,6 +394,162 @@
   </section>
   {% endif %}
 
+  {% if scan.status == "completed" %}
+  <!-- Findings from security checks -->
+  <section id="findings" aria-labelledby="findings-title"
+           data-job="{% for k, r in checkruns.items %}{% if r.status == 'queued' or r.status == 'running' %}running{% endif %}{% endfor %}">
+    <div class="results-head">
+      <div>
+        <h2 id="findings-title">Findings</h2>
+        <span class="results-count">{{ findings_open }} open of {{ findings|length }} · from CVE, email, TLS, takeover, archive, port, JavaScript and nuclei checks</span>
+      </div>
+      {% if findings %}
+      <div class="export-links" style="margin-left:auto">
+        <span class="text-xs muted">Export</span>
+        <a class="btn-ghost btn-sm" href="{% url 'scanner:scan_findings_export' scan.id 'csv' %}">CSV</a>
+        <a class="btn-ghost btn-sm" href="{% url 'scanner:scan_findings_export' scan.id 'json' %}">JSON</a>
+        <a class="btn-ghost btn-sm" href="{% url 'scanner:scan_findings_export' scan.id 'sarif' %}" title="SARIF 2.1.0 for GitHub code scanning, DefectDojo and other tools">SARIF</a>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="checks-grid">
+      <div class="check-card">
+        <p class="check-name">Passive checks <span class="muted">(automatic)</span></p>
+        {% with run=checkruns.passive %}
+          {% if not run %}<p class="text-xs muted">Not run yet.</p>
+          {% elif run.status == "queued" or run.status == "running" %}<p class="text-xs">Running… CVE look-ups can take a minute.</p>
+          {% elif run.status == "failed" %}<p class="text-xs text-danger">{{ run.error_message }}</p>
+          {% else %}<ul class="check-notes">{% for name, note in run.detail.items %}<li><strong>{{ name|upper }}</strong> {{ note }}</li>{% endfor %}</ul>{% endif %}
+          {% if not run or run.status == "completed" or run.status == "failed" %}
+          <form method="post" action="{% url 'scanner:checks_start' scan.id 'passive' %}">{% csrf_token %}
+            <button type="submit" class="btn-ghost btn-sm">{% if run %}Run again{% else %}Run passive checks{% endif %}</button></form>
+          {% endif %}
+        {% endwith %}
+      </div>
+      <div class="check-card">
+        <p class="check-name">Active checks <span class="muted">(need authorization)</span></p>
+        <ul class="check-notes">
+          {% with run=checkruns.ports %}<li><strong>PORTS</strong> {% if not run %}<span class="muted">not run</span>{% elif run.status == "completed" %}{{ run.detail.ports }}{% elif run.status == "failed" %}<span class="text-danger">{{ run.error_message }}</span>{% else %}running…{% endif %}</li>{% endwith %}
+          {% with run=checkruns.js %}<li><strong>JS</strong> {% if not run %}<span class="muted">not run</span>{% elif run.status == "completed" %}{{ run.detail.js }}{% elif run.status == "failed" %}<span class="text-danger">{{ run.error_message }}</span>{% else %}running…{% endif %}</li>{% endwith %}
+        </ul>
+        <form method="post" class="active-form" id="active-form">
+          {% csrf_token %}
+          <label class="form-checkbox"><input type="checkbox" name="authorized" value="yes" required>
+            <span>I'm authorized to actively test {{ scan.domain }}{% if scope_rules %} (in-scope hosts only){% endif %}.</span></label>
+          <div class="active-buttons">
+            <button type="submit" class="btn-ghost btn-sm" formaction="{% url 'scanner:checks_start' scan.id 'ports' %}" {% if not active_tools.ports %}disabled title="naabu isn't installed"{% endif %}>Port scan</button>
+            <button type="submit" class="btn-ghost btn-sm" formaction="{% url 'scanner:checks_start' scan.id 'js' %}" {% if not active_tools.js %}disabled title="katana isn't installed"{% endif %}>JavaScript &amp; endpoints</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    {% if findings %}
+    <ul class="findings-list">
+      {% for f in findings %}{% include "partials/finding_row.html" %}{% endfor %}
+    </ul>
+    {% elif checkruns.passive.status == "completed" %}
+      <p class="notice-inline">No findings from the checks so far.</p>
+    {% endif %}
+  </section>
+
+  <!-- Vulnerability check (nuclei) -->
+  <section id="vulns" aria-labelledby="vulns-title" data-job="{{ vulnscan.status|default:'' }}">
+    <div class="results-head">
+      <div>
+        <h2 id="vulns-title">Vulnerability check</h2>
+        <span class="results-count">Tests the live hosts for known CVEs and misconfigurations with nuclei (safe templates only).</span>
+      </div>
+    </div>
+    {% if vulnscan %}
+      {% if vulnscan.status == "queued" or vulnscan.status == "running" %}
+        <p class="notice-inline">{% if vulnscan.status == "queued" %}Waiting for the worker…{% else %}Checking {{ vulnscan.targets }} host{{ vulnscan.targets|pluralize }}… this can take several minutes.{% endif %}</p>
+      {% elif vulnscan.status == "failed" %}
+        <p class="notice-inline text-danger">The check failed: {{ vulnscan.error_message|default:"unknown error" }}</p>
+      {% else %}
+        {% with c=vulnscan.severity_counts %}
+        <p class="results-count" style="margin:0 0 var(--sx-space-2)">
+          Checked {{ vulnscan.targets }} host{{ vulnscan.targets|pluralize }} {{ vulnscan.completed_at|timesince }} ago ·
+          {% if vulnscan.findings %}
+            {% if c.critical %}<span class="risk-badge risk-critical">{{ c.critical }} Critical</span>{% endif %}
+            {% if c.high %}<span class="risk-badge risk-high">{{ c.high }} High</span>{% endif %}
+            {% if c.medium %}<span class="risk-badge risk-medium">{{ c.medium }} Medium</span>{% endif %}
+            {% if c.low %}<span class="risk-badge risk-low">{{ c.low }} Low</span>{% endif %}
+          {% else %}<span class="risk-badge risk-none">No known vulnerabilities found</span>{% endif %}
+          {% if vulnscan.error_message %}<span class="muted"> · {{ vulnscan.error_message }}</span>{% endif %}
+        </p>
+        {% endwith %}
+        {% if vulnscan.findings %}
+        <div class="card"><div class="table-wrap">
+          <table class="table table-auto results-table">
+            <thead><tr><th scope="col" style="width:96px">Severity</th><th scope="col">Finding</th><th scope="col">Where</th></tr></thead>
+            <tbody>
+              {% for f in vulnscan.findings|slice:":100" %}
+              <tr>
+                <td><span class="risk-badge risk-{% if f.severity == 'info' %}low{% else %}{{ f.severity }}{% endif %}">{{ f.severity|capfirst }}</span></td>
+                <td class="wrap"><strong>{{ f.name }}</strong><br><span class="muted text-xs">{{ f.template }}</span>{% if f.description %}<br><span class="text-xs">{{ f.description|truncatechars:220 }}</span>{% endif %}</td>
+                <td class="wrap url-cell"><code class="text-xs">{{ f.matched_at|default:f.host }}</code></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div></div>
+        {% endif %}
+      {% endif %}
+    {% endif %}
+    {% if vuln_ok.ok %}
+    <form method="post" action="{% url 'scanner:vulnscan_start' scan.id %}" class="vuln-form">
+      {% csrf_token %}
+      <label class="form-checkbox">
+        <input type="checkbox" name="authorized" value="yes" required>
+        <span>I'm authorized to actively test these {{ scan.live_subdomains|default:0 }} hosts of {{ scan.domain }}.</span>
+      </label>
+      <button type="submit" class="btn-ghost">{% if vulnscan %}Run the check again{% else %}Run vulnerability check{% endif %}</button>
+    </form>
+    {% elif not vulnscan or vulnscan.status != "queued" and vulnscan.status != "running" %}
+      <p class="text-xs muted">{{ vuln_ok.reason }}</p>
+    {% endif %}
+  </section>
+
+  <!-- Screenshots -->
+  <section id="screenshots" aria-labelledby="shots-title" data-job="{{ scan.screenshot_status }}">
+    <div class="results-head">
+      <div>
+        <h2 id="shots-title">Screenshots</h2>
+        <span class="results-count">What each live site looks like — spot login pages, default installs and forgotten sites at a glance.</span>
+      </div>
+      {% if shot_ok.ok %}
+      <form method="post" action="{% url 'scanner:screenshots_start' scan.id %}" style="margin-left:auto">
+        {% csrf_token %}
+        <button type="submit" class="btn-ghost btn-sm">{% if shots %}Retake screenshots{% else %}Take screenshots{% endif %}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if scan.screenshot_status == "queued" or scan.screenshot_status == "running" %}
+      <p class="notice-inline">{% if scan.screenshot_status == "queued" %}Waiting for the worker…{% else %}Taking screenshots of up to {{ scan.httpx_results|length }} sites…{% endif %}</p>
+    {% elif scan.screenshot_status == "failed" %}
+      <p class="notice-inline text-danger">Taking screenshots failed. Try again.</p>
+    {% endif %}
+    {% if shots %}
+    <ul class="shot-grid">
+      {% for s in shots %}
+      <li>
+        <a href="{% url 'scanner:screenshot_file' scan.id s.file %}" target="_blank" rel="noopener">
+          <img src="{% url 'scanner:screenshot_file' scan.id s.file %}" alt="Screenshot of {{ s.url }}" loading="lazy" width="320" height="200">
+        </a>
+        <span class="shot-url">{{ s.url }}</span>
+        {% if s.title %}<span class="shot-title">{{ s.title }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if shots_failed %}<p class="text-xs muted">{{ shots_failed }} site{{ shots_failed|pluralize }} didn't load in time.</p>{% endif %}
+    {% elif not shot_ok.ok and scan.screenshot_status != "queued" and scan.screenshot_status != "running" %}
+      <p class="text-xs muted">{{ shot_ok.reason }}</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if downloads %}
   <section aria-labelledby="downloads-title">
     <div class="results-head">
@@ -404,6 +578,23 @@
     const filterForm = document.getElementById('filter-form');
     if (filterForm) {
       filterForm.addEventListener('change', () => filterForm.submit());
+    }
+
+    // Background jobs (vulnerability check, screenshots): reload when they finish
+    const busy = [...document.querySelectorAll('[data-job]')].some((el) => ['queued', 'running'].includes(el.dataset.job));
+    if (busy) {
+      const poll = async () => {
+        try {
+          const res = await fetch('{% url "scanner:scan_jobs" scan.id %}', { headers: { 'Accept': 'application/json' } });
+          const j = await res.json();
+          if (!['queued', 'running'].includes(j.vulnscan) && !['queued', 'running'].includes(j.screenshots) && !j.checks) {
+            window.location.reload();
+            return;
+          }
+        } catch (e) { /* retry */ }
+        setTimeout(poll, 4000);
+      };
+      setTimeout(poll, 4000);
     }
 
     // Live log controls exist only while the scan is pending/running

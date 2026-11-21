@@ -276,13 +276,18 @@ def recover_interrupted():
         status=ReportQuestion.Status.FAILED,
         answer="The worker restarted before the answer was ready. Ask again.",
     )
+    from .models import ChatMessage
+    q += ChatMessage.objects.filter(status=ChatMessage.Status.ANSWERING).update(
+        status=ChatMessage.Status.FAILED,
+        content="The worker restarted before the answer was ready. Send your message again.",
+    )
     if n or q:
         logger.warning("Marked %d interrupted AI report(s) and %d question(s) as failed", n, q)
 
 
 def process_next_job() -> bool:
-    """One unit of AI work for the worker: a queued report first, then a question."""
-    return process_next_report() or process_next_question()
+    """One unit of AI work for the worker: a queued report, then a question, then a chat reply."""
+    return process_next_report() or process_next_question() or process_next_chat()
 
 
 def process_next_question() -> bool:
@@ -338,6 +343,14 @@ def process_next_report() -> bool:
         report.refresh_from_db()
         if report.status != Report.Status.COMPLETED:
             report.mark_failed(_user_facing_error(e))
+    # Monitored scans: alert if the new report crosses the monitor's risk threshold
+    report.refresh_from_db()
+    if report.scan.monitor_id and report.status == Report.Status.COMPLETED:
+        from .monitoring import maybe_alert
+        try:
+            maybe_alert(report)
+        except Exception:
+            logger.exception("Alert for report %s failed", report.id)
     return True
 
 
@@ -424,7 +437,11 @@ class _Job:
         return (
             f"Analyse scan {self.scan.id} of {self.scan.domain} for {org} and map possible attack vectors.\n\n"
             f"Scan summary (already fetched for you; no need to call get_scan):\n{self.scan_summary()}\n\n"
-            "list_hosts returns up to 200 hosts per call; use nextCursor for the rest.\n\n"
+            "list_hosts returns up to 200 hosts per call; use nextCursor for the rest.\n"
+            "Call list_findings once (security-check results: CVEs with KEV/EPSS, email/TLS/takeover, ports, "
+            "JS secrets) and list_vulnerabilities once (nuclei). Treat kev=true and nuclei findings as "
+            "CONFIRMED and rate them above issues you only infer from recon; ignore findings marked "
+            "false_positive or accepted.\n\n"
             + mcp_http.ATTACK_VECTOR_PROMPT.format(target=org, scan_hint=f"scan {self.scan.id}.")
             # submit_report has no report_type; replace the whole phrase first
             .replace('Call save_report with report_type "attack_vector", a clear title', "Call submit_report with a clear title")
@@ -529,6 +546,113 @@ class _QuestionJob(_Job):
         q.save(update_fields=["status", "answer", "answered_at"])
 
 
+CHAT_SYSTEM_PROMPT = (
+    "You are scanX's security analyst in a chat. You can read every organization's reconnaissance "
+    "data with the scanX tools (start with get_organization to see organizations and domains). "
+    "Answer the user's question using the tools to check facts; cite domains and hosts. Be concise: "
+    "a short paragraph, a list, or a small table in Markdown. Don't invent data; say what you could "
+    "not find. Never probe or contact hosts yourself."
+)
+
+
+class _ChatJob(_Job):
+    """Answer the latest user message in a chat thread, across all organizations."""
+
+    system = CHAT_SYSTEM_PROMPT
+
+    def __init__(self, reply):
+        # No report or single scan: bypass _Job.__init__'s report-specific setup
+        self.reply = reply
+        self.thread = reply.thread
+        self.deadline = time.monotonic() + settings.AI_JOB_TIMEOUT
+        self.token = SimpleNamespace(program=None, all_orgs=True, label="scanX AI chat", prefix="chat")
+        self.submitted = False
+        self.tool_calls = 0
+        self.started = time.monotonic()
+        self.steps = []
+        self.scan = None
+
+    def note(self, text: str):
+        pass
+
+    def tool_specs(self):
+        return [s for s in _tool_specs() if s[0] != "submit_report"]
+
+    def user_prompt(self) -> str:
+        history = list(self.thread.messages.filter(status="done").exclude(pk=self.reply.pk).order_by("-created_at")[:12])
+        lines = [f"{'User' if m.role == 'user' else 'Assistant'}: {m.content[:2000]}" for m in reversed(history)]
+        return "Conversation so far:\n\n" + "\n\n".join(lines) + "\n\nReply to the user's last message."
+
+    def execute(self, name: str, args: dict) -> tuple[str, bool]:
+        if name == "submit_report":
+            return "Not available in chat.", True
+        args = dict(args or {})
+        if name in ("list_hosts", "search_hosts", "list_technologies") and "limit" not in args:
+            args["limit"] = 100
+        if time.monotonic() > self.deadline:
+            return "Time limit reached. Answer now with what you have.", True
+        envelope, is_error = mcp_http.run_tool(name, args, self.token, None)
+        text = json.dumps(envelope, default=str)
+        if len(text) > MAX_TOOL_RESULT_CHARS:
+            text = text[:MAX_TOOL_RESULT_CHARS] + '…"} [truncated: use a smaller limit or filters]'
+        return text, is_error
+
+    def finish(self, final_text: str):
+        text = (final_text or "").strip()
+        self.reply.content = text[:20000] if text else "I couldn't produce an answer. Try rephrasing."
+        self.reply.status = self.reply.Status.DONE if text else self.reply.Status.FAILED
+        self.reply.save(update_fields=["content", "status"])
+
+
+def chat_availability(thread=None) -> dict:
+    from .models import ChatMessage
+
+    info = {"ok": False, "reason": "", "provider": provider_label()}
+    if not active_provider():
+        info["reason"] = "Built-in AI isn't configured on this server yet."
+        return info
+    if thread is not None and thread.messages.filter(
+            role=ChatMessage.Role.ASSISTANT, status__in=[ChatMessage.Status.QUEUED, ChatMessage.Status.ANSWERING]).exists():
+        info["reason"] = "The AI is still answering your last message."
+        return info
+    today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    if ChatMessage.objects.filter(role=ChatMessage.Role.USER, created_at__gte=today).count() >= settings.AI_CHAT_DAILY_LIMIT:
+        info["reason"] = "Today's AI chat messages are used up. Try again tomorrow."
+        return info
+    info["ok"] = True
+    return info
+
+
+def queue_chat(thread, text: str):
+    """Store the user's message and a placeholder AI reply for the worker to fill."""
+    from .models import ChatMessage
+    ChatMessage.objects.create(thread=thread, role=ChatMessage.Role.USER, content=text.strip()[:MAX_QUESTION_CHARS])
+    return ChatMessage.objects.create(thread=thread, role=ChatMessage.Role.ASSISTANT, status=ChatMessage.Status.QUEUED)
+
+
+def process_next_chat() -> bool:
+    from .models import ChatMessage
+
+    with transaction.atomic():
+        reply = (ChatMessage.objects.select_for_update(skip_locked=True)
+                 .filter(role=ChatMessage.Role.ASSISTANT, status=ChatMessage.Status.QUEUED)
+                 .order_by("created_at").first())
+        if not reply:
+            return False
+        reply.status = ChatMessage.Status.ANSWERING
+        reply.save(update_fields=["status"])
+    try:
+        _dispatch(_ChatJob(reply))
+    except Exception as e:
+        logger.exception("AI chat reply %s failed", reply.id)
+        reply.refresh_from_db()
+        if reply.status != ChatMessage.Status.DONE:
+            reply.status = ChatMessage.Status.FAILED
+            reply.content = _user_facing_error(e)
+            reply.save(update_fields=["status", "content"])
+    return True
+
+
 _STEP_TEXT = {
     "get_organization": "Reading the organization",
     "list_scans": "Listing scans",
@@ -537,6 +661,8 @@ _STEP_TEXT = {
     "search_hosts": "Searching hosts",
     "list_technologies": "Reviewing detected technologies",
     "diff_scans": "Comparing with the previous scan",
+    "list_vulnerabilities": "Reading confirmed vulnerabilities (nuclei)",
+    "list_findings": "Reading security findings (CVE / KEV / EPSS, email, TLS, takeover…)",
     "submit_report": "Writing the report",
 }
 

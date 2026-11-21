@@ -3,22 +3,22 @@
 
 {% block extra_css %}
 <style>
-  /* Rendered Markdown of AI reports */
-  .report-md { max-width: 80ch; line-height: 1.7; color: var(--sx-text-primary); overflow-wrap: anywhere; }
-  .report-md h1 { font-size: 1.5rem; margin: var(--sx-space-6) 0 var(--sx-space-3); }
-  .report-md h2 { font-size: 1.25rem; margin: var(--sx-space-6) 0 var(--sx-space-3); padding-top: var(--sx-space-3); border-top: 1px solid var(--sx-border); }
-  .report-md h3 { font-size: 1.05rem; margin: var(--sx-space-5) 0 var(--sx-space-2); }
-  .report-md h1:first-child, .report-md h2:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
-  .report-md p, .report-md ul, .report-md ol { margin: 0 0 var(--sx-space-3); }
-  .report-md li { margin-bottom: var(--sx-space-1); }
-  .report-md code { font-family: var(--sx-font-mono); font-size: 0.85em; padding: 0.0625rem 0.3rem; border: 1px solid var(--sx-border); border-radius: 4px; background: var(--sx-background); }
-  .report-md pre { padding: var(--sx-space-3); background: var(--sx-background); border: 1px solid var(--sx-border); border-radius: var(--sx-radius-control); overflow-x: auto; }
-  .report-md pre code { border: 0; padding: 0; }
-  .report-md blockquote { margin: 0 0 var(--sx-space-3); padding-left: var(--sx-space-3); border-left: 3px solid var(--sx-border); color: var(--sx-text-secondary); }
-  .report-md hr { border: 0; border-top: 1px solid var(--sx-border); margin: var(--sx-space-5) 0; }
-  .report-md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 var(--sx-space-4); font-size: var(--sx-text-sm); }
-  .report-md th, .report-md td { padding: var(--sx-space-2) var(--sx-space-3); border: 1px solid var(--sx-border); text-align: left; vertical-align: top; }
-  .report-md th { background: var(--sx-surface-hover); font-weight: 600; }
+
+  /* Attack-path graph */
+  .attack-graph { margin-bottom: var(--sx-space-6); }
+  .graph-hint { margin: 0 0 var(--sx-space-2); font-size: var(--sx-text-sm); color: var(--sx-text-secondary); }
+  .graph-canvas { height: 460px; border: 1px solid var(--sx-border); border-radius: var(--sx-radius-card); background: var(--sx-background); }
+  .graph-legend { display: flex; flex-wrap: wrap; gap: var(--sx-space-3); margin-bottom: var(--sx-space-2); font-size: var(--sx-text-xs); color: var(--sx-text-secondary); }
+  .graph-legend .lg::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
+  .lg-host::before { background: #9ba1a9; }
+  .lg-critical::before { background: #ff5c6c; }
+  .lg-high::before { background: #e35d6a; opacity: 0.75; }
+  .lg-medium::before { background: #e6a23c; }
+  .lg-low::before { background: #5b6470; }
+  .lg-technique::before { background: transparent; border: 1px solid #76b900; }
+  .graph-paths { margin-top: var(--sx-space-2); font-size: var(--sx-text-sm); }
+  .graph-paths summary { cursor: pointer; color: var(--sx-text-secondary); }
+  .graph-paths ol { margin: var(--sx-space-2) 0 0; padding-left: var(--sx-space-5); display: grid; gap: var(--sx-space-1); }
 
   /* Findings by severity */
   .risk-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sx-space-2); margin-bottom: var(--sx-space-4); }
@@ -91,14 +91,15 @@
     </div>
     <div>
       {% if report.status == "completed" %}
-      <a href="{% url 'scanner:report_download' report.id %}" class="btn-primary">
+      <a href="{% url 'scanner:report_pdf' report.id %}" class="btn-primary" id="pdf-btn">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: var(--sx-space-2);">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
           <polyline points="7 10 12 15 17 10"></polyline>
           <line x1="12" y1="15" x2="12" y2="3"></line>
         </svg>
-        Download Report
+        Download PDF
       </a>
+      <a href="{% url 'scanner:report_download' report.id %}" class="btn-ghost" style="margin-left: var(--sx-space-2);">Markdown</a>
       {% endif %}
     </div>
   </div>
@@ -147,6 +148,28 @@
         {% if risk.counts.low %}<span class="risk-badge risk-low">{{ risk.counts.low }} Low</span>{% endif %}
       </div>
       {% endif %}{% endwith %}
+      {% if attack_graph %}
+      <section class="attack-graph" aria-labelledby="graph-title">
+        <h3 id="graph-title" style="margin: 0 0 var(--sx-space-1); font-size: var(--sx-text-lg); font-weight: 600;">Attack paths</h3>
+        <p class="graph-hint">Domain → affected host → finding → MITRE ATT&amp;CK technique. Drag to pan, scroll to zoom, click a node to highlight its paths.</p>
+        <div class="graph-legend" aria-hidden="true">
+          <span class="lg lg-host">Host</span><span class="lg lg-critical">Critical</span><span class="lg lg-high">High</span><span class="lg lg-medium">Medium</span><span class="lg lg-low">Low</span><span class="lg lg-technique">Technique</span>
+        </div>
+        <div id="attack-graph" class="graph-canvas" role="img" aria-label="Attack path graph; the same paths are listed below."></div>
+        <details class="graph-paths">
+          <summary>List the {{ attack_graph.paths|length }} path{{ attack_graph.paths|length|pluralize }} as text</summary>
+          <ol>
+            {% for p in attack_graph.paths %}
+            <li><span class="risk-badge risk-{{ p.severity }}">{{ p.severity|capfirst }}</span> <strong>{{ p.name }}</strong>
+              {% if p.hosts %}<span class="muted">on</span> {{ p.hosts|join:", " }}{% endif %}
+              {% if p.techniques %}<span class="muted">→</span> {{ p.techniques|join:", " }}{% endif %}</li>
+            {% endfor %}
+          </ol>
+        </details>
+        {{ attack_graph|json_script:"attack-graph-data" }}
+      </section>
+      {% endif %}
+
       {% if report.summary %}
       <div style="margin-bottom: var(--sx-space-6); padding: var(--sx-space-4); background: var(--sx-surface-hover); border-radius: var(--sx-radius-control); border-left: 4px solid var(--sx-accent);">
         <h3 style="margin: 0 0 var(--sx-space-2); font-size: var(--sx-text-lg); font-weight: 600;">Summary</h3>
@@ -239,6 +262,80 @@
 {% endblock %}
 
 {% block extra_js %}
+{% if attack_graph %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script>
+  (function () {
+    const el = document.getElementById('attack-graph');
+    const dataEl = document.getElementById('attack-graph-data');
+    if (!el || !dataEl || typeof cytoscape === 'undefined') {
+      if (el) el.hidden = true;  // the text list below still shows every path
+      return;
+    }
+    const data = JSON.parse(dataEl.textContent);
+    const css = getComputedStyle(document.documentElement);
+    const text = css.getPropertyValue('--sx-text-primary').trim() || '#f4f5f6';
+    const muted = css.getPropertyValue('--sx-text-secondary').trim() || '#9ba1a9';
+    const accent = css.getPropertyValue('--sx-accent').trim() || '#76b900';
+    const border = css.getPropertyValue('--sx-border').trim() || '#2b2e33';
+    const sevColor = { critical: '#ff5c6c', high: '#c84b57', medium: '#e6a23c', low: '#5b6470' };
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Left-to-right columns: domain | hosts | findings | techniques. Each column is spread
+    // vertically with room for one label per row, so labels never overlap.
+    const COLS = { domain: 0, host: 1, finding: 2, technique: 3 };
+    const COL_X = [0, 230, 560, 900];
+    const ROW = 46;
+    const columns = [[], [], [], []];
+    data.nodes.forEach((n) => columns[COLS[n.kind] ?? 2].push(n));
+    const sevOrder = { critical: 0, high: 1, medium: 2, low: 3, '': 4 };
+    columns[2].sort((a, b) => (sevOrder[a.severity] ?? 4) - (sevOrder[b.severity] ?? 4));
+    const tallest = Math.max(...columns.map((c) => c.length), 1);
+    const position = {};
+    columns.forEach((col, ci) => {
+      const offset = (tallest - col.length) * ROW / 2;  // centre shorter columns
+      col.forEach((n, ri) => { position[n.id] = { x: COL_X[ci], y: offset + ri * ROW }; });
+    });
+    el.style.height = Math.min(Math.max(tallest * ROW + 80, 320), 900) + 'px';
+
+    const cy = cytoscape({
+      container: el,
+      elements: [
+        ...data.nodes.map((n) => ({ data: { id: n.id, label: n.label, kind: n.kind, severity: n.severity }, position: position[n.id] })),
+        ...data.edges.map((e, i) => ({ data: { id: 'e' + i, source: e.source, target: e.target } })),
+      ],
+      layout: { name: 'preset', fit: true, padding: 24, animate: false },
+      wheelSensitivity: 0.25,
+      style: [
+        { selector: 'node', style: {
+            'label': 'data(label)', 'color': text, 'font-size': 11, 'text-wrap': 'ellipsis', 'text-max-width': 190,
+            'text-valign': 'center', 'text-halign': 'right', 'text-margin-x': 8, 'width': 16, 'height': 16, 'background-color': muted } },
+        { selector: 'node[kind = "domain"]', style: { 'shape': 'round-rectangle', 'width': 26, 'height': 26, 'background-color': accent, 'font-weight': 600 } },
+        { selector: 'node[kind = "host"]', style: { 'shape': 'ellipse', 'background-color': '#9ba1a9' } },
+        { selector: 'node[kind = "finding"]', style: { 'shape': 'diamond', 'width': 24, 'height': 24, 'font-weight': 600 } },
+        { selector: 'node[severity = "critical"]', style: { 'background-color': sevColor.critical } },
+        { selector: 'node[severity = "high"]', style: { 'background-color': sevColor.high } },
+        { selector: 'node[severity = "medium"]', style: { 'background-color': sevColor.medium } },
+        { selector: 'node[severity = "low"]', style: { 'background-color': sevColor.low } },
+        { selector: 'node[kind = "technique"]', style: { 'shape': 'round-rectangle', 'background-opacity': 0, 'border-width': 1, 'border-color': accent, 'color': accent, 'font-size': 9 } },
+        { selector: 'edge', style: { 'width': 1.2, 'line-color': border, 'target-arrow-color': border, 'target-arrow-shape': 'triangle', 'arrow-scale': 0.7, 'curve-style': 'unbundled-bezier', 'control-point-distances': [0], 'opacity': 0.8 } },
+        { selector: '.faded', style: { 'opacity': 0.15 } },
+        { selector: 'edge.hl', style: { 'line-color': accent, 'target-arrow-color': accent, 'width': 2 } },
+      ],
+    });
+
+    // Click a node: highlight everything on its paths (ancestors + descendants)
+    cy.on('tap', 'node', (evt) => {
+      const n = evt.target;
+      const keep = n.union(n.predecessors()).union(n.successors());
+      cy.elements().removeClass('faded hl');
+      cy.elements().not(keep).addClass('faded');
+      keep.edges().addClass('hl');
+    });
+    cy.on('tap', (evt) => { if (evt.target === cy) cy.elements().removeClass('faded hl'); });
+  })();
+</script>
+{% endif %}
 <script>
   (function () {
     const url = '{% url "scanner:report_status" report.id %}';

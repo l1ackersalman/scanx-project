@@ -79,6 +79,10 @@ class Command(BaseCommand):
             sys.exit(1)
 
         self._recover_interrupted_scans()
+        from scanner import checks, screenshots, vulns
+        vulns.recover_interrupted()
+        screenshots.recover_interrupted()
+        checks.recover_interrupted()
         self._start_ai_thread(interval)
 
         try:
@@ -93,11 +97,12 @@ class Command(BaseCommand):
                     self.current_executor = ScanExecutor(scan)
                     self.current_executor.run()
                     scans_processed += 1
+                    self._after_scan(scan)
 
                     if once or (max_scans and scans_processed >= max_scans):
                         break
-                else:
-                    # No pending scans, wait before polling again
+                elif not self._background_job():
+                    # Nothing to do, wait before polling again
                     if self.running:
                         time.sleep(interval)
 
@@ -112,6 +117,36 @@ class Command(BaseCommand):
         self.running = False
         if self.current_executor:
             self.current_executor.stop()
+
+    def _after_scan(self, scan):
+        """After every completed scan: passive security checks; monitored scans also get AI analysis."""
+        from scanner import checks, monitoring
+        from scanner.models import CheckRun, Scan
+        try:
+            scan.refresh_from_db()
+            if scan.status == Scan.Status.COMPLETED:
+                checks.queue(scan, CheckRun.Kind.PASSIVE)
+        except Exception:
+            logger.exception("Queuing passive checks failed for %s", scan.id)
+        try:
+            monitoring.on_scan_finished(scan)
+        except Exception:
+            logger.exception("Post-scan monitoring step failed for %s", scan.id)
+
+    def _background_job(self) -> bool:
+        """One unit of non-scan work: security checks, vulnerability check, screenshots, then due monitors."""
+        from scanner import checks, monitoring, screenshots, vulns
+        for step in (checks.process_next, vulns.process_next_vulnscan, screenshots.process_next):
+            try:
+                if step():
+                    return True
+            except Exception:
+                logger.exception("Background job %s failed", step.__name__)
+        try:
+            return monitoring.enqueue_due() > 0
+        except Exception:
+            logger.exception("Scheduling monitors failed")
+            return False
 
     def _acquire_single_worker_lock(self) -> bool:
         """

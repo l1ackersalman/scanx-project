@@ -12,7 +12,7 @@
     /* Apply saved theme before first paint to avoid a dark→light flash */
     try { if (localStorage.getItem('sx-theme') === 'light') document.documentElement.setAttribute('data-theme', 'light'); } catch (e) {}
   </script>
-  <link rel="stylesheet" href="{% static 'css/scanx.css' %}?v=17">
+  <link rel="stylesheet" href="{% static 'css/scanx.css' %}?v=19">
   {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -65,9 +65,27 @@
                 </a>
               </li>
               <li class="nav-item">
+                <a href="{% url 'scanner:findings' %}" class="nav-link {% if request.resolver_match.url_name == 'findings' %}active{% endif %}" aria-current="{% if request.resolver_match.url_name == 'findings' %}page{% endif %}">
+                  <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  <span class="nav-label">Findings</span>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{% url 'scanner:chat' %}" class="nav-link {% if request.resolver_match.url_name == 'chat' %}active{% endif %}" aria-current="{% if request.resolver_match.url_name == 'chat' %}page{% endif %}">
+                  <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span class="nav-label">AI Chat</span>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{% url 'scanner:monitoring' %}" class="nav-link {% if request.resolver_match.url_name == 'monitoring' %}active{% endif %}" aria-current="{% if request.resolver_match.url_name == 'monitoring' %}page{% endif %}">
+                  <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                  <span class="nav-label">Monitoring</span>
+                </a>
+              </li>
+              <li class="nav-item">
                 <a href="{% url 'scanner:mcp_guide' %}" class="nav-link {% if request.resolver_match.url_name == 'mcp_guide' %}active{% endif %}" aria-current="{% if request.resolver_match.url_name == 'mcp_guide' %}page{% endif %}">
                   <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line><line x1="6" y1="9" x2="6.01" y2="9"></line><line x1="18" y1="9" x2="18.01" y2="9"></line></svg>
-                  <span class="nav-label">AI Analysis</span>
+                  <span class="nav-label">MCP</span>
                 </a>
               </li>
             </ul>

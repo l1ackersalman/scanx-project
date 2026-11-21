@@ -1228,6 +1228,53 @@ summary:focus-visible,
   border: 1px solid var(--sx-border);
 }
 
+/* Rendered Markdown of AI output (reports, answers, chat) */
+.report-md { max-width: 80ch; line-height: 1.7; color: var(--sx-text-primary); overflow-wrap: anywhere; }
+.report-md h1 { font-size: 1.5rem; margin: var(--sx-space-6) 0 var(--sx-space-3); }
+.report-md h2 { font-size: 1.25rem; margin: var(--sx-space-6) 0 var(--sx-space-3); padding-top: var(--sx-space-3); border-top: 1px solid var(--sx-border); }
+.report-md h3 { font-size: 1.05rem; margin: var(--sx-space-5) 0 var(--sx-space-2); }
+.report-md h1:first-child, .report-md h2:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.report-md p, .report-md ul, .report-md ol { margin: 0 0 var(--sx-space-3); }
+.report-md li { margin-bottom: var(--sx-space-1); }
+.report-md code { font-family: var(--sx-font-mono); font-size: 0.85em; padding: 0.0625rem 0.3rem; border: 1px solid var(--sx-border); border-radius: 4px; background: var(--sx-background); }
+.report-md pre { padding: var(--sx-space-3); background: var(--sx-background); border: 1px solid var(--sx-border); border-radius: var(--sx-radius-control); overflow-x: auto; }
+.report-md pre code { border: 0; padding: 0; }
+.report-md blockquote { margin: 0 0 var(--sx-space-3); padding-left: var(--sx-space-3); border-left: 3px solid var(--sx-border); color: var(--sx-text-secondary); }
+.report-md hr { border: 0; border-top: 1px solid var(--sx-border); margin: var(--sx-space-5) 0; }
+.report-md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 var(--sx-space-4); font-size: var(--sx-text-sm); }
+.report-md th, .report-md td { padding: var(--sx-space-2) var(--sx-space-3); border: 1px solid var(--sx-border); text-align: left; vertical-align: top; }
+.report-md th { background: var(--sx-surface-hover); font-weight: 600; }
+
+/* Findings (triage list) */
+.findings-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--sx-border); border-radius: var(--sx-radius-card); background: var(--sx-surface); }
+.finding { padding: var(--sx-space-3) var(--sx-space-4); border-bottom: 1px solid var(--sx-border); }
+.finding:last-child { border-bottom: 0; }
+.finding.is-closed { opacity: 0.62; }
+.finding-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sx-space-3); align-items: start; }
+.finding-text p { margin: 0; }
+.finding-title { font-weight: 600; overflow-wrap: anywhere; }
+.finding-meta { display: flex; flex-wrap: wrap; gap: var(--sx-space-1) var(--sx-space-2); margin-top: var(--sx-space-1) !important; font-size: var(--sx-text-xs); color: var(--sx-text-secondary); align-items: center; }
+.finding-host { font-size: var(--sx-text-xs); overflow-wrap: anywhere; }
+.tag-chip { padding: 0 0.375rem; border: 1px solid var(--sx-border); border-radius: 4px; color: var(--sx-text-secondary); white-space: nowrap; }
+a.tag-chip:hover { text-decoration: none; border-color: var(--sx-accent); }
+.tag-kev { padding: 0 0.375rem; border-radius: 4px; font-weight: 700; color: #fff; background: #b4232f; white-space: nowrap; }
+.status-pill { font-size: var(--sx-text-xs); padding: 0.0625rem 0.5rem; border: 1px solid var(--sx-border); border-radius: var(--sx-radius-control); white-space: nowrap; color: var(--sx-text-secondary); }
+.status-pill.status-open { color: var(--sx-text-primary); }
+.status-pill.status-fixed { color: var(--sx-success); border-color: rgba(53, 183, 121, 0.4); }
+.finding-more { margin-top: var(--sx-space-2); padding-left: calc(4.5rem); }
+.finding-more summary { cursor: pointer; font-size: var(--sx-text-xs); color: var(--sx-text-secondary); }
+.finding-detail { margin: var(--sx-space-2) 0 0; font-size: var(--sx-text-sm); max-width: 90ch; overflow-wrap: anywhere; }
+.finding-list { margin: var(--sx-space-2) 0 0; padding-left: var(--sx-space-5); font-size: var(--sx-text-xs); }
+.triage-form { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; gap: var(--sx-space-2); margin-top: var(--sx-space-3); align-items: start; }
+.triage-form textarea { min-height: 36px; resize: vertical; font-size: var(--sx-text-sm); }
+.retest-form { display: flex; align-items: center; gap: var(--sx-space-2); margin-top: var(--sx-space-2); }
+@media (max-width: 767px) {
+  .finding-main { grid-template-columns: auto minmax(0, 1fr); }
+  .finding-main .status-pill { grid-column: 2; justify-self: start; }
+  .finding-more { padding-left: 0; }
+  .triage-form { grid-template-columns: 1fr; }
+}
+
 /* AI risk level badges: the word always ships with the colour */
 .risk-badge {
   display: inline-flex; align-items: center; gap: var(--sx-space-1);

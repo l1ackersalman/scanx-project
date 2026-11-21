@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}Findings — scanX{% endblock %}
+
+{% block extra_css %}
+<style>
+  .fpage { max-width: 1200px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sx-space-5); }
+  .fhead { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--sx-space-3); }
+  .fhead h1 { margin: 0 0 var(--sx-space-1); font-size: clamp(1.5rem, 2.4vw, 2rem); }
+  .fhead p { margin: 0; color: var(--sx-text-secondary); max-width: 70ch; }
+  .tally { display: flex; flex-wrap: wrap; gap: var(--sx-space-2); }
+  .filters { display: flex; flex-wrap: wrap; gap: var(--sx-space-3); align-items: end; padding: var(--sx-space-3) var(--sx-space-4); border: 1px solid var(--sx-border); border-radius: var(--sx-radius-card); background: var(--sx-surface); }
+  .filters .field { display: flex; flex-direction: column; gap: var(--sx-space-1); min-width: 150px; }
+  .filters label { font-size: var(--sx-text-xs); color: var(--sx-text-secondary); }
+  .filters .form-input { height: 36px; font-size: var(--sx-text-sm); }
+  .muted { color: var(--sx-text-secondary); }
+  .text-danger { color: var(--sx-danger); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="content-wrapper">
+<div class="fpage">
+  <header class="fhead">
+    <div>
+      <h1>Findings</h1>
+      <p>Every issue from the security checks across all scans. Triage each one (Open, Accepted risk, False positive, Fixed), add notes, and Retest to confirm a fix.</p>
+    </div>
+    <div class="tally" aria-label="Open findings by severity">
+      {% if kev_open %}<a href="?status=open&amp;kev=1" class="tag-kev" style="padding:.125rem .5rem">{{ kev_open }} exploited in the wild</a>{% endif %}
+      {% if open_counts.critical %}<a href="?status=open&amp;severity=critical" class="risk-badge risk-critical">{{ open_counts.critical }} Critical</a>{% endif %}
+      {% if open_counts.high %}<a href="?status=open&amp;severity=high" class="risk-badge risk-high">{{ open_counts.high }} High</a>{% endif %}
+      {% if open_counts.medium %}<a href="?status=open&amp;severity=medium" class="risk-badge risk-medium">{{ open_counts.medium }} Medium</a>{% endif %}
+      {% if open_counts.low %}<a href="?status=open&amp;severity=low" class="risk-badge risk-low">{{ open_counts.low }} Low</a>{% endif %}
+    </div>
+  </header>
+
+  <form method="get" class="filters" id="filters">
+    <div class="field"><label for="f-status">Status</label>
+      <select id="f-status" name="status" class="form-input">
+        <option value="all"{% if f.status == "all" %} selected{% endif %}>Any</option>
+        {% for v, l in statuses %}<option value="{{ v }}"{% if f.status == v %} selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="f-sev">Severity</label>
+      <select id="f-sev" name="severity" class="form-input"><option value="">Any</option>
+        {% for v, l in severities %}<option value="{{ v }}"{% if f.severity == v %} selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="f-src">Source</label>
+      <select id="f-src" name="source" class="form-input"><option value="">Any</option>
+        {% for v, l in sources %}<option value="{{ v }}"{% if f.source == v %} selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="f-org">Organization</label>
+      <select id="f-org" name="org" class="form-input"><option value="">Any</option>
+        {% for p in programs %}<option value="{{ p.id }}"{% if f.org == p.id|stringformat:"s" %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select></div>
+    <label class="form-checkbox" style="padding-bottom:6px"><input type="checkbox" name="kev" value="1"{% if f.kev %} checked{% endif %}><span>Exploited in the wild only</span></label>
+    <noscript><button type="submit" class="btn-ghost btn-sm">Apply</button></noscript>
+    <a class="btn-ghost btn-sm" style="margin-left:auto" href="?{{ query }}&amp;format=csv">Export CSV</a>
+  </form>
+
+  <p class="text-xs muted" style="margin:0">{{ total }} finding{{ total|pluralize }}</p>
+  {% if page.object_list %}
+  <ul class="findings-list">
+    {% for f in page %}{% include "partials/finding_row.html" with show_scan=True %}{% endfor %}
+  </ul>
+  {% if page.has_other_pages %}
+  <nav class="pagination pagination-sm" aria-label="Findings pages">
+    <div class="info">Page {{ page.number }} of {{ page.paginator.num_pages }}</div>
+    <div class="controls">
+      {% if page.has_previous %}<a class="btn-ghost btn-sm" href="?{{ query }}&amp;page={{ page.previous_page_number }}">‹ Previous</a>{% endif %}
+      {% if page.has_next %}<a class="btn-ghost btn-sm" href="?{{ query }}&amp;page={{ page.next_page_number }}">Next ›</a>{% endif %}
+    </div>
+  </nav>
+  {% endif %}
+  {% else %}
+    <p class="muted">Nothing matches these filters. Findings appear here after scans complete (passive checks run automatically).</p>
+  {% endif %}
+</div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const form = document.getElementById('filters');
+    if (form) form.addEventListener('change', () => form.submit());
+  })();
+</script>
+{% endblock %}

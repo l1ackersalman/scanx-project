@@ -142,6 +142,7 @@ def _scan_summary(scan: Scan) -> dict:
     return {
         "scan_id": str(scan.id),
         "domain": scan.domain,
+        "organization": scan.program.name if scan.program_id else None,
         "status": scan.status,
         "created_at": _iso(scan.created_at),
         "started_at": _iso(scan.started_at),
@@ -174,6 +175,9 @@ def _host(entry: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def _org_scans(token: McpToken):
+    # The built-in AI chat works across every organization; MCP/API tokens never do.
+    if getattr(token, "all_orgs", False):
+        return Scan.objects.filter(program__isnull=False)
     return Scan.objects.filter(program=token.program)
 
 
@@ -201,6 +205,17 @@ def _completed_scan(token, scan_id) -> Scan:
 
 
 def tool_get_organization(token, args, request):
+    if getattr(token, "all_orgs", False):
+        from .models import Program
+        orgs = []
+        for p in Program.objects.order_by("name"):
+            scans = Scan.objects.filter(program=p)
+            orgs.append({
+                "id": p.id, "name": p.name, "type": p.get_organization_type_display(),
+                "domains": sorted(set(scans.values_list("domain", flat=True))),
+                "completed_scans": scans.filter(status=Scan.Status.COMPLETED).count(),
+            })
+        return {"organizations": orgs}, {"total": len(orgs)}
     program = token.program
     # order_by() clears Scan.Meta.ordering, which would otherwise split the GROUP BY
     counts = dict(
@@ -223,7 +238,7 @@ def tool_get_organization(token, args, request):
 
 
 def tool_list_scans(token, args, request):
-    qs = _org_scans(token).defer("httpx_results").order_by("-created_at")
+    qs = _org_scans(token).defer("httpx_results").select_related("program").order_by("-created_at")
     status = args.get("status")
     if status:
         if status not in Scan.Status.values:
@@ -284,6 +299,7 @@ def tool_search_hosts(token, args, request):
     for scan in scans:
         for entry in scan.httpx_results or []:
             host = _host(entry)
+            host["domain"] = scan.domain
             if host["url"] in seen:
                 continue  # newest scan wins
             haystack = " ".join([host["url"], host["title"], " ".join(host["technologies"])]).lower()
@@ -351,8 +367,45 @@ def tool_diff_scans(token, args, request):
     }, {}
 
 
+def tool_list_vulnerabilities(token, args, request):
+    scan = _completed_scan(token, args.get("scan_id"))
+    run = scan.vulnscans.filter(status="completed").order_by("-completed_at").first()
+    if not run:
+        return [], {"message": "No vulnerability check (nuclei) has been run for this scan yet."}
+    items = [
+        {k: f.get(k) for k in ("name", "severity", "template", "host", "matched_at", "description")}
+        for f in run.findings or []
+    ]
+    sev = str(args.get("severity") or "").lower()
+    if sev:
+        items = [i for i in items if i["severity"] == sev]
+    page, meta = _paginate(items, args.get("cursor"), args.get("limit"))
+    meta["checked_at"] = _iso(run.completed_at)
+    meta["targets"] = run.targets
+    return page, meta
+
+
+def tool_list_findings(token, args, request):
+    from .models import Finding
+    scan = _completed_scan(token, args.get("scan_id"))
+    qs = scan.findings.all()
+    for key in ("severity", "status", "source"):
+        if args.get(key):
+            qs = qs.filter(**{key: str(args[key]).lower()})
+    if args.get("kev_only"):
+        qs = qs.filter(kev=True)
+    order = Finding.SEVERITY_ORDER
+    items = sorted(
+        ({"title": f.title, "severity": f.severity, "source": f.source, "host": f.host, "status": f.status,
+          "kev": f.kev, "epss": f.epss, "cvss": f.cvss, "owasp": f.owasp, "detail": f.detail[:400],
+          "reference": f.reference, "notes": f.notes[:300]} for f in qs),
+        key=lambda i: (order.get(i["severity"], 5), not i["kev"], -(i["epss"] or 0)),
+    )
+    return _paginate(items, args.get("cursor"), args.get("limit"))
+
+
 def tool_list_reports(token, args, request):
-    qs = Report.objects.filter(scan__program=token.program).select_related("scan").order_by("-created_at")
+    qs = Report.objects.filter(scan__in=_org_scans(token)).select_related("scan").order_by("-created_at")
     if args.get("scan_id"):
         qs = qs.filter(scan_id=_get_scan(token, args["scan_id"]).id)
     items = [{
@@ -537,6 +590,53 @@ TOOLS = {
         "annotations": _READ,
         "handler": tool_diff_scans,
     },
+    "list_vulnerabilities": {
+        "title": "List confirmed vulnerabilities",
+        "description": (
+            "Findings from the latest vulnerability check (nuclei templates: CVEs, misconfigurations, "
+            "exposed panels/files) of a completed scan — confirmed by an actual test, unlike the "
+            "possible issues inferred from recon. Filter by severity. Empty with a message when no "
+            "check has been run. Paginated."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scan_id": _SCAN_ID,
+                "severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+                **_PAGING,
+            },
+            "required": ["scan_id"],
+            "additionalProperties": False,
+        },
+        "annotations": _READ,
+        "handler": tool_list_vulnerabilities,
+    },
+    "list_findings": {
+        "title": "List security findings",
+        "description": (
+            "Triaged findings from scanX's security checks for a completed scan: known CVEs for detected "
+            "versions (with CISA KEV = exploited in the wild, EPSS = exploitation probability, CVSS), "
+            "SPF/DMARC email weaknesses, TLS certificate problems, subdomain takeover (dangling CNAMEs), "
+            "archived sensitive URLs, open ports, secrets in JavaScript and nuclei results. Each has an OWASP "
+            "Top 10 category and a triage status (open / accepted / false_positive / fixed). Sorted by "
+            "severity, then KEV, then EPSS. Prioritise kev=true. Paginated."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scan_id": _SCAN_ID,
+                "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
+                "status": {"type": "string", "enum": ["open", "accepted", "false_positive", "fixed"]},
+                "source": {"type": "string", "enum": ["cve", "email", "tls", "takeover", "history", "ports", "js", "nuclei"]},
+                "kev_only": {"type": "boolean", "description": "Only vulnerabilities known to be exploited in the wild"},
+                **_PAGING,
+            },
+            "required": ["scan_id"],
+            "additionalProperties": False,
+        },
+        "annotations": _READ,
+        "handler": tool_list_findings,
+    },
     "list_reports": {
         "title": "List reports",
         "description": (
@@ -586,7 +686,11 @@ TOOLS = {
 ATTACK_VECTOR_PROMPT = """Analyse the scanX reconnaissance data for {target} and map possible attack vectors.
 
 1. Call get_organization, then pick the scan: {scan_hint}
-2. Call get_scan, list_technologies(scan_id) and list_hosts(scan_id) (page through all results).
+2. Call get_scan, list_technologies(scan_id), list_hosts(scan_id) (page through all results),
+   list_findings(scan_id) — triaged results of scanX's security checks (CVEs with KEV/EPSS, email,
+   TLS, takeover, open ports, JavaScript secrets) — and list_vulnerabilities(scan_id) for nuclei.
+   Treat kev=true CVEs and confirmed nuclei findings as top priority; skip findings with status
+   false_positive or accepted.
    Use diff_scans to see what is new, and search_hosts for terms like admin, login, dev, staging,
    test, api, vpn, jenkins, grafana, phpmyadmin.
 3. Map attack vectors from the evidence only. Consider:

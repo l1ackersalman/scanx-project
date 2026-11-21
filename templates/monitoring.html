@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+
+{% block title %}Monitoring — scanX{% endblock %}
+
+{% block extra_css %}
+<style>
+  .mon { max-width: 1100px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sx-space-6); }
+  .mon-head h1 { margin: 0 0 var(--sx-space-2); font-size: clamp(1.5rem, 2.4vw, 2rem); }
+  .mon-head p { margin: 0; color: var(--sx-text-secondary); max-width: 68ch; }
+  .add { padding: var(--sx-space-5); background: var(--sx-surface); border: 1px solid var(--sx-border); border-top: 3px solid var(--sx-accent); border-radius: var(--sx-radius-card); }
+  .add h2 { margin: 0 0 var(--sx-space-3); font-size: var(--sx-text-lg); }
+  .add-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sx-space-3); align-items: end; }
+  .add-grid .wide { grid-column: span 3; }
+  @media (max-width: 900px) { .add-grid { grid-template-columns: 1fr; } .add-grid .wide { grid-column: auto; } }
+  .field { display: flex; flex-direction: column; gap: var(--sx-space-1); min-width: 0; }
+  .field .form-input { height: 40px; }
+  .hint { margin: 0; font-size: var(--sx-text-xs); color: var(--sx-text-secondary); }
+  .mon-table td { vertical-align: top; }
+  .mon-actions { display: flex; flex-wrap: wrap; gap: var(--sx-space-1); }
+  .mon-actions form { margin: 0; }
+  .paused { opacity: 0.6; }
+  .muted { color: var(--sx-text-secondary); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="content-wrapper">
+<div class="mon">
+  <header class="mon-head">
+    <h1>Monitoring</h1>
+    <p>Re-scan a domain every day or week. After each scan the AI explains what changed, and you get an alert (Slack, Discord or any webhook) when a new risk reaches your chosen level.{% if not ai.ok %} <strong>Note:</strong> {{ ai.reason }} Scans still run; AI analysis and alerts need it.{% endif %}</p>
+  </header>
+
+  <section class="add" aria-labelledby="add-title">
+    <h2 id="add-title">Monitor a domain</h2>
+    {% if programs %}
+    <form method="post" action="{% url 'scanner:monitor_create' %}">
+      {% csrf_token %}
+      <div class="add-grid">
+        <div class="field">
+          <label for="m-program" class="form-label">Organization</label>
+          <select id="m-program" name="program" class="form-input" required>
+            {% if programs|length != 1 %}<option value="">Choose…</option>{% endif %}
+            {% for p in programs %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="m-domain" class="form-label">Domain</label>
+          <input id="m-domain" name="domain" class="form-input" required placeholder="example.com" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="m-freq" class="form-label">How often</label>
+          <select id="m-freq" name="frequency" class="form-input">
+            <option value="weekly">Weekly</option>
+            <option value="daily">Daily</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="m-level" class="form-label">Alert when risk is</label>
+          <select id="m-level" name="alert_min_risk" class="form-input">
+            <option value="high">High or Critical</option>
+            <option value="critical">Critical only</option>
+            <option value="medium">Medium or above</option>
+          </select>
+        </div>
+        <div class="field wide">
+          <label for="m-hook" class="form-label">Alert webhook <span class="muted">(optional)</span></label>
+          <input id="m-hook" name="webhook_url" class="form-input" type="url" placeholder="https://hooks.slack.com/… or https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false">
+          <p class="hint">Slack and Discord webhooks work as-is; other URLs get a JSON POST. Must be https and a public address.</p>
+        </div>
+        <button type="submit" class="btn-primary" style="height:40px">Start monitoring</button>
+      </div>
+      <p class="hint" style="margin-top:var(--sx-space-3)">Only monitor domains you own or have permission to test. The first scan starts within a minute. Up to {{ limit }} monitors per server.</p>
+    </form>
+    {% else %}
+      <p class="hint">Add an organization first on the <a href="{% url 'scanner:organizations_add' %}">Organizations</a> page.</p>
+    {% endif %}
+  </section>
+
+  <section aria-labelledby="list-title">
+    <h2 id="list-title" style="font-size:var(--sx-text-lg);margin:0 0 var(--sx-space-3)">Monitored domains</h2>
+    {% if monitors %}
+    <div class="card"><div class="table-wrap">
+      <table class="table table-auto mon-table">
+        <thead><tr><th scope="col">Domain</th><th scope="col">Schedule</th><th scope="col">Last scan</th><th scope="col">Alerts</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          {% for m in monitors %}
+          <tr class="{% if not m.enabled %}paused{% endif %}">
+            <td class="wrap"><strong>{{ m.domain }}</strong><br><span class="text-xs muted">{{ m.program.name }}</span></td>
+            <td class="wrap">{{ m.get_frequency_display }}{% if m.enabled %}<br><span class="text-xs muted">next {{ m.next_run_at|timeuntil }}</span>{% else %}<br><span class="text-xs muted">paused</span>{% endif %}</td>
+            <td class="wrap">
+              {% if m.last_scan %}
+                <a href="{% url 'scanner:scan_detail' m.last_scan.id %}">{{ m.last_scan.created_at|timesince }} ago</a>
+                <span class="status-badge status-{{ m.last_scan.status }}">{{ m.last_scan.get_status_display }}</span>
+              {% else %}<span class="muted">not yet</span>{% endif %}
+            </td>
+            <td class="wrap text-xs">
+              {% if m.webhook_url %}{{ m.alert_min_risk|capfirst }}+{% if m.last_alert_at %}<br><span class="muted">last: {{ m.last_alert_status }} · {{ m.last_alert_at|timesince }} ago</span>{% endif %}
+              {% else %}<span class="muted">no webhook</span>{% endif %}
+            </td>
+            <td>
+              <div class="mon-actions">
+                <form method="post" action="{% url 'scanner:monitor_action' m.id 'run' %}">{% csrf_token %}<button class="btn-ghost btn-sm" type="submit">Scan now</button></form>
+                <form method="post" action="{% url 'scanner:monitor_action' m.id 'toggle' %}">{% csrf_token %}<button class="btn-ghost btn-sm" type="submit">{% if m.enabled %}Pause{% else %}Resume{% endif %}</button></form>
+                {% if m.webhook_url %}<form method="post" action="{% url 'scanner:monitor_action' m.id 'test' %}">{% csrf_token %}<button class="btn-ghost btn-sm" type="submit">Test alert</button></form>{% endif %}
+                <form method="post" action="{% url 'scanner:monitor_action' m.id 'delete' %}" onsubmit="return confirm('Stop monitoring {{ m.domain|escapejs }}?');">{% csrf_token %}<button class="btn-ghost btn-sm" type="submit">Delete</button></form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+    {% else %}
+      <p class="muted">Nothing monitored yet.</p>
+    {% endif %}
+  </section>
+</div>
+</div>
+{% endblock %}

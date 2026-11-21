@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% load report_markdown %}
+
+{% block title %}AI Chat — scanX{% endblock %}
+
+{% block extra_css %}
+<style>
+  .chat { max-width: 860px; display: grid; gap: var(--sx-space-5); grid-template-columns: minmax(0, 1fr); }
+  .chat-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--sx-space-3); }
+  .chat-head h1 { margin: 0 0 var(--sx-space-1); font-size: clamp(1.5rem, 2.4vw, 2rem); }
+  .chat-head p { margin: 0; color: var(--sx-text-secondary); max-width: 62ch; }
+  .chat-head form { margin: 0; }
+
+  .msgs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sx-space-3); }
+  .msg { max-width: 92%; padding: var(--sx-space-3) var(--sx-space-4); border: 1px solid var(--sx-border); border-radius: var(--sx-radius-card); }
+  .msg-user { justify-self: end; background: var(--sx-surface-hover); }
+  .msg-assistant { justify-self: start; background: var(--sx-surface); }
+  .msg .who { display: block; margin-bottom: var(--sx-space-1); font-size: var(--sx-text-xs); font-weight: 600; text-transform: uppercase; color: var(--sx-text-secondary); }
+  .msg p:last-child, .msg ul:last-child, .msg ol:last-child { margin-bottom: 0; }
+  .msg-pending { color: var(--sx-text-secondary); }
+  .msg-failed { color: var(--sx-danger); }
+  .empty { padding: var(--sx-space-6) var(--sx-space-4); border: 1px dashed var(--sx-border); border-radius: var(--sx-radius-card); color: var(--sx-text-secondary); }
+  .empty h2 { margin: 0 0 var(--sx-space-2); font-size: var(--sx-text-lg); color: var(--sx-text-primary); }
+
+  .composer { position: sticky; bottom: 0; display: grid; gap: var(--sx-space-2); padding: var(--sx-space-3) 0; background: var(--sx-background); }
+  .composer textarea { min-height: 70px; resize: vertical; font-size: var(--sx-text-base); }
+  .composer-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sx-space-3); }
+  .chips { display: flex; flex-wrap: wrap; gap: var(--sx-space-2); }
+  .chip { cursor: pointer; padding: 0.25rem 0.625rem; border: 1px solid var(--sx-border); border-radius: var(--sx-radius-control); background: transparent; color: var(--sx-text-secondary); font-size: var(--sx-text-xs); }
+  .chip:hover { border-color: var(--sx-accent); color: var(--sx-text-primary); }
+  .ai-timer { font-family: var(--sx-font-mono); font-size: var(--sx-text-xs); margin-left: var(--sx-space-2); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="content-wrapper">
+<div class="chat">
+  <header class="chat-head">
+    <div>
+      <h1>AI Chat</h1>
+      <p>Ask anything about all your scans and organizations. The AI looks things up with scanX's tools before it answers.</p>
+    </div>
+    {% if chat_messages %}
+    <form method="post" action="{% url 'scanner:chat_new' %}">{% csrf_token %}<button type="submit" class="btn-ghost btn-sm">New conversation</button></form>
+    {% endif %}
+  </header>
+
+  {% if chat_messages %}
+  <ol class="msgs" aria-live="polite">
+    {% for m in chat_messages %}
+    <li class="msg msg-{{ m.role }}">
+      <span class="who">{{ m.get_role_display }}</span>
+      {% if m.role == "user" %}
+        {{ m.content|linebreaksbr }}
+      {% elif m.status == "done" %}
+        <div class="report-md">{{ m.content|render_markdown }}</div>
+      {% elif m.status == "failed" %}
+        <p class="msg-failed" style="margin:0">{{ m.content|default:"Something went wrong. Try again." }}</p>
+      {% else %}
+        <p class="msg-pending" style="margin:0" data-pending="1">Looking it up… <span class="ai-timer" data-elapsed="0">0s</span></p>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <div class="empty">
+    <h2>Start with a question</h2>
+    <p style="margin:0">For example: which domains run an old PHP version, which hosts show a login page, or what appeared since the last scans.</p>
+  </div>
+  {% endif %}
+
+  <form method="post" action="{% url 'scanner:chat_send' %}" class="composer" id="composer">
+    {% csrf_token %}
+    <label for="chat-msg" class="sr-only">Message</label>
+    <textarea id="chat-msg" name="message" class="form-input" maxlength="{{ max_chars }}" required
+              placeholder="Ask about your scans…" {% if not chat.ok %}disabled{% endif %}></textarea>
+    <div class="composer-row">
+      <span class="text-xs muted">{% if chat.ok %}Answered by {{ chat.provider }} · Enter to send, Shift+Enter for a new line{% else %}{{ chat.reason }}{% endif %}</span>
+      <button type="submit" class="btn-primary" id="chat-send" {% if not chat.ok %}disabled{% endif %}>Send</button>
+    </div>
+    {% if chat.ok and not chat_messages %}
+    <div class="chips" aria-label="Example questions">
+      <button type="button" class="chip" data-q="Which of my domains have the riskiest exposed hosts right now, and why?">Riskiest exposed hosts</button>
+      <button type="button" class="chip" data-q="Which hosts show a login or admin page across all my scans?">Login & admin pages</button>
+      <button type="button" class="chip" data-q="Which technologies with a version number did the scans find? Flag any that look outdated.">Versioned technologies</button>
+      <button type="button" class="chip" data-q="Summarise my organizations and their latest scans in a small table.">Summary table</button>
+    </div>
+    {% endif %}
+  </form>
+</div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const form = document.getElementById('composer');
+    const box = document.getElementById('chat-msg');
+    const btn = document.getElementById('chat-send');
+    if (form && box) {
+      form.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => { box.value = c.dataset.q; box.focus(); }));
+      box.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (box.value.trim()) form.requestSubmit(); }
+      });
+      form.addEventListener('submit', () => { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Sending…'; });
+    }
+    // Scroll to the latest message
+    const last = document.querySelector('.msgs li:last-child');
+    if (last) last.scrollIntoView({ block: 'end' });
+
+    if (!document.querySelector('[data-pending]')) return;
+    const fmt = (s) => s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+    document.querySelectorAll('.ai-timer').forEach((t) => {
+      const start = Date.now();
+      setInterval(() => { t.textContent = fmt(Math.floor((Date.now() - start) / 1000)); }, 1000);
+    });
+    const tick = async () => {
+      try {
+        const res = await fetch('{% url "scanner:chat_status" %}', { headers: { 'Accept': 'application/json' } });
+        if ((await res.json()).pending === 0) { window.location.reload(); return; }
+      } catch (e) { /* retry */ }
+      setTimeout(tick, 2000);
+    };
+    setTimeout(tick, 2000);
+  })();
+</script>
+{% endblock %}

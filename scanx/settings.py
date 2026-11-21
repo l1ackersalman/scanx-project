@@ -182,7 +182,20 @@ AI_SCAN_COOLDOWN_MINUTES = int(os.environ.get("AI_SCAN_COOLDOWN_MINUTES", "10"))
 AI_MAX_TURNS = int(os.environ.get("AI_MAX_TURNS", "25"))                 # tool-call rounds per report
 AI_QUESTION_DAILY_LIMIT = int(os.environ.get("AI_QUESTION_DAILY_LIMIT", "100"))  # "Ask the report" per day
 AI_QUESTIONS_PER_REPORT = int(os.environ.get("AI_QUESTIONS_PER_REPORT", "20"))
+AI_CHAT_DAILY_LIMIT = int(os.environ.get("AI_CHAT_DAILY_LIMIT", "200"))  # AI chat messages per day
 AI_JOB_TIMEOUT = int(os.environ.get("AI_JOB_TIMEOUT", "600"))            # seconds per report
+
+# Public base URL used in alert links, e.g. https://scanx.example.com (optional)
+SITE_URL = os.environ.get("SITE_URL", "").strip()
+
+# Scheduled monitoring
+MONITOR_LIMIT = int(os.environ.get("MONITOR_LIMIT", "20"))
+
+# Vulnerability checks (nuclei) and screenshots
+NUCLEI_TIMEOUT = int(os.environ.get("NUCLEI_TIMEOUT", "1800"))         # seconds per run
+NUCLEI_RATE_LIMIT = int(os.environ.get("NUCLEI_RATE_LIMIT", "50"))     # requests per second
+NUCLEI_MAX_TARGETS = int(os.environ.get("NUCLEI_MAX_TARGETS", "300"))
+SCREENSHOT_MAX_HOSTS = int(os.environ.get("SCREENSHOT_MAX_HOSTS", "100"))
 
 # Maximum scans waiting in the queue. The app is public, so this stops one
 # visitor from filling the queue and blocking everyone else's scans.

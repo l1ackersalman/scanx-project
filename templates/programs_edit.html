@@ -55,6 +55,20 @@
         </select>
       </div>
 
+      <fieldset class="form-group" style="border:1px solid var(--sx-border);border-radius:var(--sx-radius-control);padding:var(--sx-space-3) var(--sx-space-4)">
+        <legend class="form-label" style="padding:0 var(--sx-space-1)">Scope</legend>
+        <small class="form-text" style="display:block;margin-bottom:var(--sx-space-2)">
+          One per line. <code>example.com</code> = the domain and all subdomains, <code>*.example.com</code> = subdomains only.
+          scanX refuses to scan, monitor or actively test anything outside this scope. Leave both empty to allow everything.
+        </small>
+        <label for="scope_include" class="form-label">In scope</label>
+        <textarea id="scope_include" name="scope_include" class="form-input form-textarea" rows="3"
+                  placeholder="example.com&#10;*.example.net" autocomplete="off" spellcheck="false">{{ program.scope_include }}</textarea>
+        <label for="scope_exclude" class="form-label" style="margin-top:var(--sx-space-3)">Out of scope</label>
+        <textarea id="scope_exclude" name="scope_exclude" class="form-input form-textarea" rows="2"
+                  placeholder="legacy.example.com&#10;*.internal.example.com" autocomplete="off" spellcheck="false">{{ program.scope_exclude }}</textarea>
+      </fieldset>
+
       <div style="display: flex; gap: var(--sx-space-3); margin-top: var(--sx-space-6);">
         <button type="submit" class="btn-primary">Update Organization</button>
         <a href="{% url 'scanner:organizations' %}" class="btn-ghost">Cancel</a>

@@ -1,0 +1,48 @@
+{# One finding with triage controls. Needs `f`; optional `show_scan` and `next_url`. #}
+<li class="finding sev-{{ f.severity }}{% if f.status != 'open' %} is-closed{% endif %}" id="finding-{{ f.id }}">
+  <div class="finding-main">
+    <span class="risk-badge risk-{% if f.severity == 'info' %}low{% else %}{{ f.severity }}{% endif %}">{{ f.get_severity_display }}</span>
+    <div class="finding-text">
+      <p class="finding-title">{{ f.title }}</p>
+      <p class="finding-meta">
+        {% if f.kev %}<span class="tag-kev" title="CISA Known Exploited Vulnerabilities: attackers are using this now">Exploited in the wild (KEV)</span>{% endif %}
+        {% if f.epss is not None %}<span class="tag-chip" title="EPSS: probability of exploitation in the next 30 days">EPSS {% widthratio f.epss 1 100 %}%</span>{% endif %}
+        {% if f.cvss is not None %}<span class="tag-chip">CVSS {{ f.cvss }}</span>{% endif %}
+        <span class="tag-chip">{{ f.get_source_display }}</span>
+        {% if f.owasp %}<span class="tag-chip" title="OWASP Top 10 category">{{ f.owasp|truncatechars:34 }}</span>{% endif %}
+        {% if show_scan %}<a href="{% url 'scanner:scan_detail' f.scan_id %}#finding-{{ f.id }}" class="tag-chip">{{ f.scan.domain }}</a>{% endif %}
+        {% if f.host %}<code class="finding-host">{{ f.host|truncatechars:80 }}</code>{% endif %}
+      </p>
+    </div>
+    <span class="status-pill status-{{ f.status }}">{{ f.get_status_display }}</span>
+  </div>
+  <details class="finding-more">
+    <summary>Details &amp; triage</summary>
+    {% if f.detail %}<p class="finding-detail">{{ f.detail }}</p>{% endif %}
+    {% if f.evidence.hosts %}<p class="finding-detail"><strong>Hosts:</strong> {{ f.evidence.hosts|join:", "|truncatechars:400 }}</p>{% endif %}
+    {% if f.evidence.urls %}<ul class="finding-list">{% for u in f.evidence.urls|slice:":15" %}<li><code>{{ u.url }}</code> <span class="muted">archived {{ u.archived }}</span></li>{% endfor %}</ul>{% endif %}
+    {% if f.evidence.still_reachable %}<p class="finding-detail text-danger"><strong>Still reachable:</strong> {{ f.evidence.still_reachable|join:", "|truncatechars:400 }}</p>{% endif %}
+    {% if f.evidence.endpoints %}<ul class="finding-list">{% for e in f.evidence.endpoints|slice:":25" %}<li><code>{{ e }}</code></li>{% endfor %}</ul>{% endif %}
+    {% if f.evidence.cname %}<p class="finding-detail"><strong>CNAME:</strong> <code>{{ f.evidence.cname }}</code></p>{% endif %}
+    {% if f.reference %}<p class="finding-detail"><a href="{{ f.reference }}" target="_blank" rel="noopener noreferrer">Reference ↗</a></p>{% endif %}
+    <form method="post" action="{% url 'scanner:finding_update' f.id %}" class="triage-form">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ next_url|default:request.get_full_path }}#finding-{{ f.id }}">
+      <label class="sr-only" for="st-{{ f.id }}">Status</label>
+      <select id="st-{{ f.id }}" name="status" class="form-input">
+        {% for value, label in f.Status.choices %}<option value="{{ value }}"{% if f.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <label class="sr-only" for="nt-{{ f.id }}">Notes</label>
+      <textarea id="nt-{{ f.id }}" name="notes" class="form-input" rows="2" placeholder="Notes (owner, ticket, why accepted…)">{{ f.notes }}</textarea>
+      <div class="triage-actions">
+        <button type="submit" class="btn-ghost btn-sm">Save</button>
+      </div>
+    </form>
+    <form method="post" action="{% url 'scanner:finding_retest' f.id %}" class="retest-form">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ next_url|default:request.get_full_path }}#finding-{{ f.id }}">
+      <button type="submit" class="btn-ghost btn-sm" title="Re-run just this check now">Retest</button>
+      {% if f.last_checked_at %}<span class="text-xs muted">last checked {{ f.last_checked_at|timesince }} ago</span>{% endif %}
+    </form>
+  </details>
+</li>

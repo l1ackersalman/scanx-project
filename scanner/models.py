@@ -55,6 +55,16 @@ class Scan(models.Model):
         related_name='scans',
     )
 
+    # Set when the scan was started by a scheduled monitor (feature: monitoring)
+    monitor = models.ForeignKey(
+        'scanner.Monitor', null=True, blank=True, on_delete=models.SET_NULL, related_name='scans',
+    )
+
+    # Screenshots of live hosts: "" | queued | running | done | failed
+    screenshot_status = models.CharField(max_length=10, blank=True, default="", db_index=True)
+    # [{"url": ..., "file": "<n>.png", "title": ...}] - files in <data>/<scan>/screenshots/
+    screenshots = models.JSONField(default=list, blank=True)
+
     # Scan metadata (populated after completion)
     total_subdomains = models.IntegerField(null=True, blank=True)
     live_subdomains = models.IntegerField(null=True, blank=True)
@@ -156,6 +166,10 @@ class Program(models.Model):
     description = models.TextField(blank=True, default="", help_text="Organization description (e.g. Let it empty for future)")
     organization_type = models.CharField(max_length=50, choices=OrganizationType.choices, default=OrganizationType.OTHER)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Scope rules, one pattern per line: "example.com" (domain + subdomains),
+    # "*.example.com" (subdomains only), "api.example.com" (that host + its subdomains).
+    scope_include = models.TextField(blank=True, default="")
+    scope_exclude = models.TextField(blank=True, default="")
 
     class Meta:
         ordering = ["-created_at"]
@@ -165,6 +179,198 @@ class Program(models.Model):
 
     def __str__(self):
         return f"{self.name}"
+
+
+class Monitor(models.Model):
+    """Re-scan a domain on a schedule; the AI explains changes and alerts on new risks."""
+
+    class Frequency(models.TextChoices):
+        DAILY = "daily", "Daily"
+        WEEKLY = "weekly", "Weekly"
+
+    program = models.ForeignKey(Program, on_delete=models.CASCADE, related_name="monitors")
+    domain = models.CharField(max_length=253, validators=[validate_domain])
+    frequency = models.CharField(max_length=10, choices=Frequency.choices, default=Frequency.WEEKLY)
+    enabled = models.BooleanField(default=True)
+    next_run_at = models.DateTimeField(db_index=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    # Optional alert: Slack/Discord/generic JSON webhook, only https to public hosts
+    webhook_url = models.URLField(max_length=500, blank=True, default="")
+    alert_min_risk = models.CharField(max_length=10, default="high")  # critical | high | medium
+    last_alert_at = models.DateTimeField(null=True, blank=True)
+    last_alert_status = models.CharField(max_length=200, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["domain"]
+
+    def __str__(self):
+        return f"{self.domain} ({self.frequency})"
+
+    @property
+    def interval(self):
+        from datetime import timedelta
+        return timedelta(days=1 if self.frequency == self.Frequency.DAILY else 7)
+
+
+class VulnScan(models.Model):
+    """A nuclei vulnerability check of a completed scan's live hosts (active testing)."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scan = models.ForeignKey(Scan, on_delete=models.CASCADE, related_name="vulnscans")
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    # [{"template", "name", "severity", "host", "matched_at", "description", "reference": [...]}]
+    findings = models.JSONField(default=list, blank=True)
+    targets = models.IntegerField(default=0)
+    error_message = models.TextField(blank=True, default="")
+    authorized_confirmed = models.BooleanField(default=False)
+    requested_from = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def severity_counts(self) -> dict:
+        counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+        for f in self.findings or []:
+            sev = str(f.get("severity", "")).lower()
+            if sev in counts:
+                counts[sev] += 1
+        return counts
+
+
+class Finding(models.Model):
+    """
+    One security finding from any check (CVE, email, TLS, takeover, history,
+    ports, JavaScript, nuclei), with a triage status that people manage.
+    """
+
+    class Source(models.TextChoices):
+        CVE = "cve", "Known CVE"
+        EMAIL = "email", "Email security"
+        TLS = "tls", "TLS certificate"
+        TAKEOVER = "takeover", "Subdomain takeover"
+        HISTORY = "history", "Archived URL"
+        PORTS = "ports", "Open port"
+        JS = "js", "JavaScript"
+        NUCLEI = "nuclei", "Vulnerability check"
+
+    class Severity(models.TextChoices):
+        CRITICAL = "critical", "Critical"
+        HIGH = "high", "High"
+        MEDIUM = "medium", "Medium"
+        LOW = "low", "Low"
+        INFO = "info", "Info"
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        ACCEPTED = "accepted", "Accepted risk"
+        FALSE_POSITIVE = "false_positive", "False positive"
+        FIXED = "fixed", "Fixed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scan = models.ForeignKey(Scan, on_delete=models.CASCADE, related_name="findings")
+    source = models.CharField(max_length=12, choices=Source.choices, db_index=True)
+    severity = models.CharField(max_length=10, choices=Severity.choices, db_index=True)
+    title = models.CharField(max_length=300)
+    host = models.CharField(max_length=500, blank=True, default="")
+    detail = models.TextField(blank=True, default="")
+    evidence = models.JSONField(default=dict, blank=True)
+    reference = models.URLField(max_length=500, blank=True, default="")
+    owasp = models.CharField(max_length=40, blank=True, default="")  # e.g. "A06:2021 Vulnerable Components"
+    cvss = models.FloatField(null=True, blank=True)
+    epss = models.FloatField(null=True, blank=True)  # probability of exploitation in 30 days (0..1)
+    kev = models.BooleanField(default=False)          # in CISA Known Exploited Vulnerabilities
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN, db_index=True)
+    notes = models.TextField(blank=True, default="")
+    fingerprint = models.CharField(max_length=200)    # stable key: same issue → same row on re-check
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(fields=["scan", "fingerprint"], name="uniq_finding_per_scan")]
+        indexes = [models.Index(fields=["scan", "severity"]), models.Index(fields=["status", "severity"])]
+
+    SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+    def __str__(self):
+        return f"[{self.severity}] {self.title}"
+
+
+class CheckRun(models.Model):
+    """A batch of checks on a scan: passive (automatic) or active (ports / JavaScript)."""
+
+    class Kind(models.TextChoices):
+        PASSIVE = "passive", "Passive checks"
+        PORTS = "ports", "Port scan"
+        JS = "js", "JavaScript analysis"
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    scan = models.ForeignKey(Scan, on_delete=models.CASCADE, related_name="checkruns")
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    detail = models.JSONField(default=dict, blank=True)  # per-check notes, e.g. {"cve": "12 CVEs on 3 products"}
+    error_message = models.TextField(blank=True, default="")
+    authorized_confirmed = models.BooleanField(default=False)
+    requested_from = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class CveCache(models.Model):
+    """Cached public vulnerability data (NVD by CPE, EPSS by CVE) to respect rate limits."""
+
+    key = models.CharField(max_length=300, unique=True)
+    data = models.JSONField(default=dict)
+    fetched_at = models.DateTimeField(auto_now=True)
+
+
+class ChatThread(models.Model):
+    """A conversation with the built-in AI across all scan data (one per browser session)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ChatMessage(models.Model):
+    class Role(models.TextChoices):
+        USER = "user", "You"
+        ASSISTANT = "assistant", "AI"
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        ANSWERING = "answering", "Answering"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+
+    thread = models.ForeignKey(ChatThread, on_delete=models.CASCADE, related_name="messages")
+    role = models.CharField(max_length=10, choices=Role.choices)
+    content = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DONE, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
 
 
 class McpToken(models.Model):

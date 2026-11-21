@@ -9,3 +9,7 @@ openai>=3.0.0
 # Render AI report Markdown safely (sanitized HTML)
 markdown>=3.5
 nh3>=0.2.14
+# DNS look-ups for email/takeover checks
+dnspython>=2.6
+# Screenshots + PDF export (also run: python -m playwright install chromium)
+playwright>=1.48

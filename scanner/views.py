@@ -31,8 +31,9 @@ from django.utils.http import url_has_allowed_host_and_scheme
 
 import uuid
 
-from . import ai_agent, mcp_http
-from .models import McpToken, Scan, Program, Report
+from . import ai_agent, mcp_http, scope
+from .attack_graph import build_graph
+from .models import ChatThread, McpToken, Monitor, Program, Report, Scan, VulnScan
 from .services import (
     _extract_tech_from_entry,
     get_log_lines,
@@ -130,6 +131,10 @@ def start_scan(request):
     elif not program_id.isdigit() or not Program.objects.filter(id=int(program_id)).exists():
         # Non-numeric ids used to crash with a 500
         program_error = "Selected organization does not exist."
+    elif domain and not domain_error:
+        allowed, reason = scope.check(Program.objects.get(id=int(program_id)), domain)
+        if not allowed:
+            domain_error = reason + " Edit the organization's scope to allow it."
 
     # The app is public: cap the queue so one visitor can't block everyone
     queue_error = ""
@@ -257,6 +262,7 @@ def scan_detail(request, scan_id):
         "filter_query": urlencode(active_filters),
         "final_log": final_log,
         "downloads": get_scan_files(scan) if scan.is_terminal else [],
+        **_scan_extras(scan),
         "ai": ai_agent.availability(scan) if scan.status == Scan.Status.COMPLETED else None,
         "ai_change": (ai_agent.availability(scan, Report.ReportType.CHANGE_ANALYSIS)
                       if scan.status == Scan.Status.COMPLETED and ai_agent.previous_scan(scan) else None),
@@ -275,6 +281,31 @@ def scan_detail(request, scan_id):
         "page_title": f"Scan: {scan.domain}",
     }
     return render(request, "scan_detail.html", context)
+
+
+def _scan_extras(scan) -> dict:
+    """Context for the vulnerability-check and screenshot sections of a completed scan."""
+    if scan.status != Scan.Status.COMPLETED:
+        return {}
+    from . import screenshots, vulns
+    from .checks.active import tool
+    latest = scan.vulnscans.order_by("-created_at").first()
+    runs = {}
+    for run in scan.checkruns.order_by("created_at"):
+        runs[run.kind] = run  # latest per kind
+    findings = _sorted_findings(scan.findings.all())
+    return {
+        "findings": findings,
+        "findings_open": sum(1 for f in findings if f.status == "open"),
+        "checkruns": runs,
+        "active_tools": {"ports": bool(tool("naabu")), "js": bool(tool("katana"))},
+        "scope_rules": scope.has_rules(scan.program),
+        "vulnscan": latest,
+        "vuln_ok": vulns.availability(scan),
+        "shots": [s for s in scan.screenshots or [] if s.get("file")],
+        "shots_failed": sum(1 for s in scan.screenshots or [] if not s.get("file")),
+        "shot_ok": screenshots.availability(scan),
+    }
 
 
 @require_http_methods(["POST"])
@@ -316,6 +347,351 @@ def scan_download_all(request, scan_id):
     buffer.seek(0)
     return FileResponse(buffer, as_attachment=True, filename=f"scanx-{scan.domain}-{str(scan.id)[:8]}.zip",
                         content_type="application/zip")
+
+
+def _client_ip(request) -> str | None:
+    return request.META.get("REMOTE_ADDR")
+
+
+@require_http_methods(["POST"])
+def vulnscan_start(request, scan_id):
+    """Queue a nuclei vulnerability check (active testing: needs explicit confirmation)."""
+    from . import vulns
+
+    scan = get_object_or_404(Scan, id=scan_id)
+    back = reverse("scanner:scan_detail", args=[scan.id]) + "#vulns"
+    if request.POST.get("authorized") != "yes":
+        messages.error(request, "Tick the box to confirm you're authorized to test these hosts.")
+        return redirect(back)
+    info = vulns.availability(scan)
+    if not info["ok"]:
+        messages.error(request, info["reason"])
+        return redirect(back)
+    vulns.queue(scan, _client_ip(request))
+    messages.success(request, "Vulnerability check queued. It runs after any scans ahead of it.")
+    return redirect(back)
+
+
+@require_http_methods(["POST"])
+def screenshots_start(request, scan_id):
+    from . import screenshots
+
+    scan = get_object_or_404(Scan, id=scan_id)
+    info = screenshots.availability(scan)
+    if info["ok"]:
+        screenshots.queue(scan)
+    else:
+        messages.error(request, info["reason"])
+    return redirect(reverse("scanner:scan_detail", args=[scan.id]) + "#screenshots")
+
+
+@require_http_methods(["GET"])
+def screenshot_file(request, scan_id, name):
+    """Serve one screenshot; only file names recorded for this scan are allowed."""
+    from . import screenshots
+
+    scan = get_object_or_404(Scan, id=scan_id)
+    if not any(s.get("file") == name for s in scan.screenshots or []):
+        raise Http404("No such screenshot.")
+    path = screenshots.directory(scan) / name
+    if not path.is_file():
+        raise Http404("Screenshot file missing.")
+    response = FileResponse(open(path, "rb"), content_type="image/jpeg")
+    response["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+@require_http_methods(["GET"])
+def scan_status_json(request, scan_id):
+    """Background job states for a scan page (vuln check, screenshots)."""
+    scan = get_object_or_404(Scan, id=scan_id)
+    latest = scan.vulnscans.order_by("-created_at").values_list("status", flat=True).first()
+    checks_busy = scan.checkruns.filter(status__in=["queued", "running"]).exists()
+    return JsonResponse({"vulnscan": latest or "", "screenshots": scan.screenshot_status,
+                         "checks": "running" if checks_busy else ""})
+
+
+# =====================================================================
+# Security checks + findings (triage, retest, exports)
+# =====================================================================
+
+SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+
+def _sorted_findings(qs):
+    return sorted(qs, key=lambda f: (SEV_ORDER.get(f.severity, 5), not f.kev, -(f.epss or 0), f.title))
+
+
+@require_http_methods(["POST"])
+def checks_start(request, scan_id, kind):
+    """Run passive checks again, or an active check (ports / JavaScript) after authorization."""
+    from . import checks
+    from .checks.active import tool
+    from .models import CheckRun
+
+    scan = get_object_or_404(Scan, id=scan_id)
+    back = reverse("scanner:scan_detail", args=[scan.id]) + "#findings"
+    if kind not in CheckRun.Kind.values:
+        raise Http404()
+    if scan.status != Scan.Status.COMPLETED:
+        messages.error(request, "Checks run on completed scans only.")
+    elif checks.busy(scan, kind):
+        messages.info(request, "That check is already queued or running.")
+    elif kind != CheckRun.Kind.PASSIVE and request.POST.get("authorized") != "yes":
+        messages.error(request, "Tick the box to confirm you're authorized to actively test these hosts.")
+    elif kind == CheckRun.Kind.PORTS and not tool("naabu"):
+        messages.error(request, "naabu isn't installed on this server.")
+    elif kind == CheckRun.Kind.JS and not tool("katana"):
+        messages.error(request, "katana isn't installed on this server.")
+    else:
+        checks.queue(scan, kind, _client_ip(request), authorized=kind != CheckRun.Kind.PASSIVE)
+        messages.success(request, f"{CheckRun.Kind(kind).label} queued.")
+    return redirect(back)
+
+
+@require_http_methods(["POST"])
+def finding_update(request, finding_id):
+    from .models import Finding
+
+    finding = get_object_or_404(Finding, id=finding_id)
+    status = request.POST.get("status")
+    if status in Finding.Status.values:
+        finding.status = status
+    if "notes" in request.POST:
+        finding.notes = request.POST["notes"].strip()[:5000]
+    finding.save(update_fields=["status", "notes", "updated_at"])
+    messages.success(request, f"Saved: {finding.title[:80]} — {finding.get_status_display()}.")
+    return redirect(request.POST.get("next") if url_has_allowed_host_and_scheme(
+        request.POST.get("next", ""), {request.get_host()}) else
+        reverse("scanner:scan_detail", args=[finding.scan_id]) + "#findings")
+
+
+@require_http_methods(["POST"])
+def finding_retest(request, finding_id):
+    from .checks.retest import CannotRetest, retest
+    from .models import Finding
+
+    finding = get_object_or_404(Finding.objects.select_related("scan__program"), id=finding_id)
+    try:
+        present, message = retest(finding)
+        (messages.warning if present else messages.success)(request, f"{finding.title[:80]}: {message}")
+    except CannotRetest as e:
+        messages.info(request, str(e))
+    except Exception:
+        logger.exception("Retest failed for finding %s", finding.id)
+        messages.error(request, "The retest couldn't run. Try again in a moment.")
+    nxt = request.POST.get("next", "")
+    return redirect(nxt if url_has_allowed_host_and_scheme(nxt, {request.get_host()}) else
+                    reverse("scanner:scan_detail", args=[finding.scan_id]) + "#findings")
+
+
+def findings_page(request):
+    """All findings across scans, filterable, for triage."""
+    from .models import Finding
+
+    qs = Finding.objects.select_related("scan__program")
+    f_sev = request.GET.get("severity", "")
+    f_status = request.GET.get("status", "open")
+    f_source = request.GET.get("source", "")
+    f_org = request.GET.get("org", "")
+    f_kev = request.GET.get("kev") == "1"
+    if f_sev in Finding.Severity.values:
+        qs = qs.filter(severity=f_sev)
+    if f_status in Finding.Status.values:
+        qs = qs.filter(status=f_status)
+    if f_source in Finding.Source.values:
+        qs = qs.filter(source=f_source)
+    if f_org.isdigit():
+        qs = qs.filter(scan__program_id=int(f_org))
+    if f_kev:
+        qs = qs.filter(kev=True)
+    if request.GET.get("format") == "csv":
+        return _findings_csv(_sorted_findings(qs), "scanx-findings.csv")
+    rows = _sorted_findings(qs)
+    paginator = Paginator(rows, 50)
+    page = paginator.get_page(request.GET.get("page"))
+    counts = {s: 0 for s in Finding.Severity.values}
+    for sev in Finding.objects.filter(status="open").values_list("severity", flat=True):
+        counts[sev] += 1
+    query = request.GET.copy()
+    query.pop("page", None)
+    return render(request, "findings.html", {
+        "page_title": "Findings", "page": page, "total": len(rows), "open_counts": counts,
+        "kev_open": Finding.objects.filter(status="open", kev=True).count(),
+        "f": {"severity": f_sev, "status": f_status, "source": f_source, "org": f_org, "kev": f_kev},
+        "sources": Finding.Source.choices, "statuses": Finding.Status.choices, "severities": Finding.Severity.choices,
+        "programs": Program.objects.order_by("name"), "query": query.urlencode(),
+    })
+
+
+def _finding_dict(f) -> dict:
+    return {
+        "id": str(f.id), "scan_id": str(f.scan_id), "domain": f.scan.domain,
+        "organization": f.scan.program.name if f.scan.program_id else None,
+        "source": f.source, "severity": f.severity, "title": f.title, "host": f.host,
+        "detail": f.detail, "owasp": f.owasp, "cvss": f.cvss, "epss": f.epss, "kev": f.kev,
+        "status": f.status, "notes": f.notes, "reference": f.reference, "evidence": f.evidence,
+        "first_seen": f.created_at.isoformat(), "last_checked": f.last_checked_at.isoformat() if f.last_checked_at else None,
+    }
+
+
+def _findings_csv(findings, filename):
+    import csv
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["severity", "title", "host", "domain", "organization", "source", "status", "kev", "epss",
+                     "cvss", "owasp", "reference", "notes", "first_seen"])
+    for f in findings:
+        writer.writerow([f.severity, f.title, f.host, f.scan.domain, f.scan.program.name if f.scan.program_id else "",
+                         f.get_source_display(), f.get_status_display(), "yes" if f.kev else "",
+                         f"{f.epss:.4f}" if f.epss is not None else "", f.cvss or "", f.owasp, f.reference,
+                         f.notes.replace("\n", " | "), f.created_at.strftime("%Y-%m-%d %H:%M")])
+    response = HttpResponse(buffer.getvalue(), content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+@require_http_methods(["GET"])
+def scan_findings_export(request, scan_id, fmt):
+    """Findings of one scan as CSV, JSON or SARIF 2.1.0 (for code-scanning / DefectDojo imports)."""
+    scan = get_object_or_404(Scan.objects.select_related("program"), id=scan_id)
+    findings = _sorted_findings(scan.findings.select_related("scan__program"))
+    name = f"scanx-{scan.domain}-{str(scan.id)[:8]}-findings"
+    if fmt == "csv":
+        return _findings_csv(findings, f"{name}.csv")
+    if fmt == "json":
+        response = JsonResponse({"scan_id": str(scan.id), "domain": scan.domain,
+                                 "findings": [_finding_dict(f) for f in findings]}, json_dumps_params={"indent": 2})
+        response["Content-Disposition"] = f'attachment; filename="{name}.json"'
+        return response
+    if fmt == "sarif":
+        level = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
+        rules, results = {}, []
+        for f in findings:
+            rule_id = f"scanx/{f.source}/{f.fingerprint.split(':')[1] if ':' in f.fingerprint else f.source}"[:120]
+            rules.setdefault(rule_id, {"id": rule_id, "name": f.get_source_display(),
+                                       "shortDescription": {"text": f.title[:200]},
+                                       "helpUri": f.reference or "https://owasp.org/Top10/",
+                                       "properties": {"tags": [t for t in [f.owasp, f.source] if t]}})
+            results.append({
+                "ruleId": rule_id, "level": level.get(f.severity, "note"),
+                "message": {"text": f"{f.title}. {f.detail}".strip()[:2000]},
+                "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.host or scan.domain}}}],
+                "partialFingerprints": {"scanxFingerprint": f.fingerprint},
+                "properties": {"severity": f.severity, "status": f.status, "kev": f.kev, "epss": f.epss,
+                               "cvss": f.cvss, "owasp": f.owasp},
+            })
+        sarif = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+                 "runs": [{"tool": {"driver": {"name": "scanX", "informationUri": "https://github.com/",
+                                               "rules": list(rules.values())}},
+                           "results": results}]}
+        response = JsonResponse(sarif, json_dumps_params={"indent": 2})
+        response["Content-Disposition"] = f'attachment; filename="{name}.sarif"'
+        return response
+    raise Http404()
+
+
+# =====================================================================
+# Monitoring
+# =====================================================================
+
+def monitoring_page(request):
+    monitors = list(Monitor.objects.select_related("program").order_by("domain"))
+    last_scans = {}
+    for s in (Scan.objects.filter(monitor__in=monitors).defer("httpx_results").order_by("created_at")):
+        last_scans[s.monitor_id] = s
+    for m in monitors:
+        m.last_scan = last_scans.get(m.id)
+    return render(request, "monitoring.html", {
+        "page_title": "Monitoring",
+        "monitors": monitors,
+        "programs": Program.objects.order_by("name"),
+        "limit": settings.MONITOR_LIMIT,
+        "ai": ai_agent.availability(),
+    })
+
+
+@require_http_methods(["POST"])
+def monitor_create(request):
+    from .monitoring import WebhookError, check_webhook_url
+
+    back = reverse("scanner:monitoring")
+    raw_id = (request.POST.get("program") or "").strip()
+    program = Program.objects.filter(id=int(raw_id)).first() if raw_id.isdigit() else None
+    domain = normalize_domain(request.POST.get("domain", ""))
+    frequency = request.POST.get("frequency") or Monitor.Frequency.WEEKLY
+    min_risk = request.POST.get("alert_min_risk") or "high"
+    errors = []
+    if not program:
+        errors.append("Choose an organization.")
+    try:
+        validate_domain(domain)
+    except ValidationError as e:
+        errors.append(" ".join(e.messages))
+    if frequency not in Monitor.Frequency.values:
+        errors.append("Choose daily or weekly.")
+    if min_risk not in ("critical", "high", "medium"):
+        errors.append("Choose an alert level.")
+    try:
+        webhook = check_webhook_url(request.POST.get("webhook_url", ""))
+    except WebhookError as e:
+        errors.append(str(e))
+        webhook = ""
+    if Monitor.objects.count() >= settings.MONITOR_LIMIT:
+        errors.append(f"This server allows at most {settings.MONITOR_LIMIT} monitors.")
+    if program and Monitor.objects.filter(program=program, domain=domain).exists():
+        errors.append(f"{domain} is already monitored for {program.name}.")
+    if program and domain:
+        allowed, reason = scope.check(program, domain)
+        if not allowed:
+            errors.append(reason)
+    if errors:
+        for e in errors:
+            messages.error(request, e)
+        return redirect(back)
+    monitor = Monitor.objects.create(
+        program=program, domain=domain, frequency=frequency, webhook_url=webhook,
+        alert_min_risk=min_risk, next_run_at=timezone.now(),  # first scan on the next worker poll
+    )
+    messages.success(request, f"Monitoring {monitor.domain} {monitor.get_frequency_display().lower()}. "
+                               "The first scan starts within a minute.")
+    return redirect(back)
+
+
+@require_http_methods(["POST"])
+def monitor_action(request, monitor_id, action):
+    from . import monitoring
+
+    monitor = get_object_or_404(Monitor, id=monitor_id)
+    if action == "toggle":
+        monitor.enabled = not monitor.enabled
+        if monitor.enabled and monitor.next_run_at < timezone.now():
+            monitor.next_run_at = timezone.now()
+        monitor.save(update_fields=["enabled", "next_run_at"])
+        messages.success(request, f"{monitor.domain}: monitoring {'resumed' if monitor.enabled else 'paused'}.")
+    elif action == "run":
+        if Scan.objects.filter(monitor=monitor, status__in=[Scan.Status.PENDING, Scan.Status.RUNNING]).exists():
+            messages.info(request, f"A scan of {monitor.domain} is already queued or running.")
+        elif Scan.objects.filter(status=Scan.Status.PENDING).count() >= settings.SCAN_QUEUE_LIMIT:
+            messages.error(request, "The scan queue is full. Try again in a few minutes.")
+        else:
+            monitoring.run_now(monitor)
+            messages.success(request, f"Scan of {monitor.domain} queued.")
+    elif action == "test":
+        if not monitor.webhook_url:
+            messages.error(request, "This monitor has no webhook to test.")
+        else:
+            status = monitoring.send_webhook(monitor.webhook_url,
+                                             f"scanX test alert for {monitor.domain} — alerts are working.")
+            Monitor.objects.filter(pk=monitor.pk).update(last_alert_at=timezone.now(), last_alert_status=status[:200])
+            (messages.success if status.startswith("sent") else messages.error)(request, f"Test alert: {status}")
+    elif action == "delete":
+        domain = monitor.domain
+        monitor.delete()
+        messages.success(request, f"Stopped monitoring {domain}. Its past scans are kept.")
+    else:
+        raise Http404()
+    return redirect("scanner:monitoring")
 
 
 def scan_logs(request, scan_id):
@@ -443,6 +819,13 @@ def edit_program(request, organization_id):
         if organization_type and organization_type not in valid_types:
             errors.append("Invalid organization type selected.")
 
+        scope_include = request.POST.get("scope_include", "").strip()
+        scope_exclude = request.POST.get("scope_exclude", "").strip()
+        bad = scope.parse(scope_include)[1] + scope.parse(scope_exclude)[1]
+        if bad:
+            errors.append("Not a valid scope pattern: " + ", ".join(bad[:5])
+                          + ". Use domains like example.com or *.example.com.")
+
         if errors:
             for error in errors:
                 messages.error(request, error)
@@ -452,6 +835,8 @@ def edit_program(request, organization_id):
             program.name = name
             program.description = description
             program.organization_type = organization_type
+            program.scope_include = scope_include
+            program.scope_exclude = scope_exclude
             program.save()
             messages.success(request, f"Organization '{name}' updated successfully.")
         except Exception as e:
@@ -808,6 +1193,65 @@ def _duration_text(delta) -> str:
     return f"{s}s" if s < 60 else f"{s // 60}m {s % 60:02d}s"
 
 
+# =====================================================================
+# AI chat across all scan data
+# =====================================================================
+
+CHAT_SESSION_KEY = "chat_thread_id"
+
+
+def _chat_thread(request, create=True):
+    thread_id = request.session.get(CHAT_SESSION_KEY)
+    thread = ChatThread.objects.filter(id=thread_id).first() if thread_id and _is_uuid(thread_id) else None
+    if thread is None and create:
+        thread = ChatThread.objects.create()
+        request.session[CHAT_SESSION_KEY] = str(thread.id)
+    return thread
+
+
+@require_http_methods(["GET"])
+def chat_page(request):
+    thread = _chat_thread(request)
+    messages_ = list(thread.messages.all())
+    return render(request, "chat.html", {
+        "page_title": "AI Chat",
+        "chat_messages": messages_,
+        "chat": ai_agent.chat_availability(thread),
+        "max_chars": ai_agent.MAX_QUESTION_CHARS,
+        "pending": any(m.status in ("queued", "answering") for m in messages_),
+    })
+
+
+@require_http_methods(["POST"])
+def chat_send(request):
+    thread = _chat_thread(request)
+    text = (request.POST.get("message") or "").strip()
+    if not text:
+        messages.error(request, "Type a message first.")
+    elif len(text) > ai_agent.MAX_QUESTION_CHARS:
+        messages.error(request, f"Keep messages under {ai_agent.MAX_QUESTION_CHARS} characters.")
+    else:
+        info = ai_agent.chat_availability(thread)
+        if info["ok"]:
+            ai_agent.queue_chat(thread, text)
+        else:
+            messages.error(request, info["reason"])
+    return redirect(reverse("scanner:chat") + "#composer")
+
+
+@require_http_methods(["POST"])
+def chat_new(request):
+    request.session.pop(CHAT_SESSION_KEY, None)
+    return redirect("scanner:chat")
+
+
+@require_http_methods(["GET"])
+def chat_status(request):
+    thread = _chat_thread(request, create=False)
+    pending = thread.messages.filter(status__in=["queued", "answering"]).count() if thread else 0
+    return JsonResponse({"pending": pending})
+
+
 @require_http_methods(["GET"])
 def report_status(request, report_id):
     """Small JSON poll endpoint used by the report page while the AI writes."""
@@ -872,6 +1316,7 @@ def report_detail(request, report_id):
         "page_title": f"Report: {report.title}",
         # Pretty JSON, auto-escaped by the template (json_script rendered nothing visible)
         "findings_json": json.dumps(report.findings, indent=2, ensure_ascii=False) if report.findings else "",
+        "attack_graph": build_graph(report) if report.status == Report.Status.COMPLETED else None,
         "questions": list(report.questions.all()),
         "ask": ai_agent.question_availability(report),
         "max_question_chars": ai_agent.MAX_QUESTION_CHARS,
@@ -881,6 +1326,28 @@ def report_detail(request, report_id):
         if report.completed_at and report.source == Report.Source.BUILTIN_AI else "",
     }
     return render(request, "report_detail.html", context)
+
+
+@require_http_methods(["GET"])
+def report_pdf(request, report_id):
+    """Download the report as a PDF (rendered by headless Chromium)."""
+    from . import pdf
+
+    report = get_object_or_404(Report.objects.select_related("scan__program"), id=report_id)
+    if report.status != Report.Status.COMPLETED:
+        raise Http404("The report isn't finished yet.")
+    try:
+        data = pdf.render_report_pdf(report, request)
+    except pdf.PdfUnavailable as e:
+        messages.error(request, str(e))
+        return redirect("scanner:report_detail", report_id=report.id)
+    except Exception:
+        logger.exception("PDF export failed for report %s", report.id)
+        messages.error(request, "The PDF couldn't be created. Try again, or download the Markdown version.")
+        return redirect("scanner:report_detail", report_id=report.id)
+    response = HttpResponse(data, content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="scanx-{report.scan.domain}-{str(report.id)[:8]}.pdf"'
+    return response
 
 
 @require_http_methods(["GET"])
