@@ -350,6 +350,9 @@ def scan_download_all(request, scan_id):
 
 
 def _client_ip(request) -> str | None:
+    # Behind a reverse proxy (TRUST_PROXY=True) nginx passes the visitor's address in X-Real-IP.
+    if settings.TRUST_PROXY and request.META.get("HTTP_X_REAL_IP"):
+        return request.META["HTTP_X_REAL_IP"][:45]
     return request.META.get("REMOTE_ADDR")
 
 

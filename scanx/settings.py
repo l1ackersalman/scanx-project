@@ -185,6 +185,12 @@ AI_QUESTIONS_PER_REPORT = int(os.environ.get("AI_QUESTIONS_PER_REPORT", "20"))
 AI_CHAT_DAILY_LIMIT = int(os.environ.get("AI_CHAT_DAILY_LIMIT", "200"))  # AI chat messages per day
 AI_JOB_TIMEOUT = int(os.environ.get("AI_JOB_TIMEOUT", "600"))            # seconds per report
 
+# Set TRUST_PROXY=True only when running behind nginx (or another reverse proxy):
+# uses X-Real-IP for the visitor address and X-Forwarded-Proto for HTTPS detection.
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "False").lower() in ("true", "1", "yes")
+if TRUST_PROXY:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 # Public base URL used in alert links, e.g. https://scanx.example.com (optional)
 SITE_URL = os.environ.get("SITE_URL", "").strip()
 
