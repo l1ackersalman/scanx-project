@@ -72,6 +72,9 @@ class Scan(models.Model):
     http_failed = models.IntegerField(null=True, blank=True)
     httpx_results = models.JSONField(null=True, blank=True, default=None)
 
+    # Deduplication: subdomains in this scan not seen in previous scans of same domain
+    new_subdomains = models.IntegerField(default=0, blank=True)
+
     class Meta:
         ordering = ["-created_at"]
         indexes = [
@@ -136,6 +139,115 @@ class Scan(models.Model):
         self.completed_at = timezone.now()
         self.error_message = "Scan cancelled by user"
         self.save(update_fields=["status", "completed_at", "error_message"])
+
+
+class DiscoveredSubdomain(models.Model):
+    """
+    Tracks every unique subdomain discovered across all scans.
+    Used for accurate global deduplicated counts on /docs.
+    """
+    domain = models.CharField(max_length=253, db_index=True)
+    subdomain = models.CharField(max_length=253, db_index=True)
+    first_seen_scan = models.ForeignKey(
+        'scanner.Scan', null=True, blank=True, on_delete=models.SET_NULL, related_name='first_seen_subdomains'
+    )
+    first_seen_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+    scan_count = models.PositiveIntegerField(default=1)
+    is_live = models.BooleanField(default=False)
+    last_status_code = models.IntegerField(null=True, blank=True)
+
+    class Meta:
+        unique_together = [["domain", "subdomain"]]
+        indexes = [
+            models.Index(fields=["domain", "-first_seen_at"]),
+            models.Index(fields=["domain", "is_live"]),
+        ]
+        ordering = ["-first_seen_at"]
+
+    def __str__(self):
+        return f"{self.subdomain} ({self.domain})"
+
+    @classmethod
+    def upsert_from_scan(cls, scan: "Scan", httpx_results: list[dict], alldomains: list[str]) -> tuple[int, int]:
+        """
+        Upsert discovered subdomains from a completed scan.
+        Returns (new_count, updated_live_count).
+        """
+        new_count = 0
+        updated_live = 0
+
+        # Normalize httpx URLs to bare hostnames for matching
+        def _normalize(url: str) -> str:
+            """Extract hostname from URL, or return as-is if already a hostname."""
+            if not url:
+                return ""
+            if "://" in url:
+                from urllib.parse import urlparse
+                return urlparse(url).hostname or url
+            return url
+
+        # Build set of live subdomains from httpx results (normalized to hostname)
+        live_subdomains = set()
+        status_by_subdomain = {}
+        for r in httpx_results or []:
+            url = r.get("url") or scan.domain
+            if url:
+                host = _normalize(url)
+                if host:
+                    live_subdomains.add(host)
+                    status_code = r.get("status")
+                    if status_code:
+                        try:
+                            status_by_subdomain[host] = int(status_code)
+                        except (ValueError, TypeError):
+                            pass
+
+        # Also normalize alldomains to bare hostnames
+        normalized_alldomains = [_normalize(d) for d in alldomains if d]
+
+        for subdomain in normalized_alldomains:
+            obj, created = cls.objects.get_or_create(
+                domain=scan.domain,
+                subdomain=subdomain,
+                defaults={
+                    "first_seen_scan": scan,
+                    "is_live": subdomain in live_subdomains,
+                    "last_status_code": status_by_subdomain.get(subdomain),
+                },
+            )
+            if created:
+                new_count += 1
+            else:
+                obj.scan_count += 1
+                was_live = obj.is_live
+                # Only set is_live=True when found live; never revert to False
+                if subdomain in live_subdomains:
+                    obj.is_live = True
+                obj.last_status_code = status_by_subdomain.get(subdomain, obj.last_status_code)
+                if obj.is_live and not was_live:
+                    updated_live += 1
+                obj.save(update_fields=["scan_count", "last_seen_at", "is_live", "last_status_code"])
+
+        return new_count, updated_live
+
+    @classmethod
+    def get_unique_stats(cls, domain: str = None) -> dict:
+        """Get global or per-domain unique subdomain statistics."""
+        qs = cls.objects.all()
+        if domain:
+            qs = qs.filter(domain=domain)
+        total = qs.count()
+        live = qs.filter(is_live=True).count()
+        http_2xx = qs.filter(last_status_code__gte=200, last_status_code__lt=300).count()
+        http_failed = qs.filter(is_live=True).exclude(last_status_code__gte=200, last_status_code__lt=300).count()
+        return {
+            "total_unique_subdomains": total,
+            "unique_live_subdomains": live,
+            "unique_http_success": http_2xx,
+            "unique_http_failed": http_failed,
+        }
+
 
 class Program(models.Model):
     """

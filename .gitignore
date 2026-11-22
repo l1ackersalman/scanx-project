@@ -63,3 +63,4 @@ staticfiles/
 
 # curl cookie jars
 cookies.txt
+testphp.vulnweb.com/

@@ -102,6 +102,8 @@
             <label>Full name <input name="name" value="{{ m.name }}" maxlength="120" required></label>
             <label>Role <input name="role" value="{{ m.role }}" maxlength="120" required></label>
             <label>Email <input name="email" type="email" value="{{ m.email }}" maxlength="254"></label>
+            <label>LinkedIn <input name="linkedin" type="url" value="{{ m.linkedin }}" maxlength="500" placeholder="https://linkedin.com/in/..."></label>
+            <label>GitHub <input name="github" type="url" value="{{ m.github }}" maxlength="500" placeholder="https://github.com/..."></label>
             <label>New photo <input type="file" accept="image/*" data-photo-input></label>
             <input type="hidden" name="photo_data">
             {% if m.photo %}<label class="dx-switch"><input type="checkbox" name="remove_photo"> Remove photo</label>{% endif %}
@@ -122,6 +124,8 @@
       <label>Full name <input name="name" maxlength="120" required></label>
       <label>Role in scanX <input name="role" maxlength="120" placeholder="e.g. Backend &amp; security checks" required></label>
       <label>Email <input name="email" type="email" maxlength="254"></label>
+      <label>LinkedIn <input name="linkedin" type="url" maxlength="500" placeholder="https://linkedin.com/in/..."></label>
+      <label>GitHub <input name="github" type="url" maxlength="500" placeholder="https://github.com/..."></label>
       <label>Photo <input type="file" accept="image/*" data-photo-input></label>
       <input type="hidden" name="photo_data">
       <div class="dx-span-2"><button class="dx-btn dx-btn-accent" type="submit">Add member</button> <span class="dx-photo-status dx-muted dx-small"></span></div>

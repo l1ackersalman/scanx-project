@@ -126,13 +126,16 @@ def _status(ok: bool, missing: str = "") -> str:
 
 @block("kpis", "Headline numbers")
 def kpis():
-    from scanner.models import Finding, McpToken, Program, Report, Scan
+    from scanner.models import DiscoveredSubdomain, Finding, McpToken, Program, Report, Scan
     from scanner.mcp_http import TOOLS
-    sums = Scan.objects.filter(status=Scan.Status.COMPLETED).aggregate(
-        n=Count("id"), sub=Sum("total_subdomains"), live=Sum("live_subdomains"))
+    # Use deduplicated global counts
+    unique = DiscoveredSubdomain.get_unique_stats()
+    sums = Scan.objects.filter(status=Scan.Status.COMPLETED).aggregate(n=Count("id"))
     return {"kpis": [
         ("Scans completed", _n(sums["n"]), "real reconnaissance runs"),
-        ("Subdomains discovered", _n(sums["sub"]), f"{_n(sums['live'])} answered over HTTP"),
+        ("Subdomains discovered", _n(unique["total_unique_subdomains"]), f"{_n(unique['unique_live_subdomains'])} live"),
+        ("HTTPS Success", _n(unique["unique_http_success"]), "unique 2xx/3xx responses"),
+        ("HTTP Failed", _n(unique["unique_http_failed"]), "unique non-2xx responses"),
         ("Security findings", _n(Finding.objects.count()),
          f"{_n(Finding.objects.filter(kev=True).count())} on CISA's exploited list"),
         ("AI reports", _n(Report.objects.filter(status="completed").count()), "built-in AI + MCP/REST agents"),

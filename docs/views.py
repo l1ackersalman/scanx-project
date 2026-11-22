@@ -436,6 +436,8 @@ def admin_team_save(request, member_id=None):
     name = (request.POST.get("name") or "").strip()[:120]
     role = (request.POST.get("role") or "").strip()[:120]
     email = (request.POST.get("email") or "").strip()[:254]
+    linkedin = (request.POST.get("linkedin") or "").strip()[:500]
+    github = (request.POST.get("github") or "").strip()[:500]
     if not name or not role:
         messages.error(request, "Name and role are required.")
         return redirect(f"{reverse('docs:admin')}#team")
@@ -447,6 +449,16 @@ def admin_team_save(request, member_id=None):
         except ValidationError:
             messages.error(request, f"'{email}' isn't a valid email address.")
             return redirect(f"{reverse('docs:admin')}#team")
+    # Validate URLs
+    for field_name, url in (("LinkedIn", linkedin), ("GitHub", github)):
+        if url:
+            from django.core.validators import URLValidator
+            from django.core.exceptions import ValidationError
+            try:
+                URLValidator()(url)
+            except ValidationError:
+                messages.error(request, f"'{url}' isn't a valid URL for {field_name}.")
+                return redirect(f"{reverse('docs:admin')}#team")
     try:
         if request.POST.get("photo_data"):
             member.photo = _decode_photo(request.POST["photo_data"])
@@ -457,6 +469,7 @@ def admin_team_save(request, member_id=None):
         messages.error(request, str(e))
         return redirect(f"{reverse('docs:admin')}#team")
     member.name, member.role, member.email = name, role, email
+    member.linkedin, member.github = linkedin, github
     if not member.pk:
         last = TeamMember.objects.order_by("-order").first()
         member.order = (last.order + 10) if last else 10

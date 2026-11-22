@@ -35,9 +35,24 @@ check_tool() {
         exit 1
     fi
 }
-for tool in crt subfinder assetfinder chaos dnsx ~/go/bin/httpx figlet; do
+
+# Optional tools (warn but continue if missing)
+check_tool_optional() {
+    if ! command -v "$1" &>/dev/null; then
+        echo "[!] Warning: $1 is not installed. Skipping."
+        return 1
+    fi
+    return 0
+}
+
+# Required tools
+for tool in subfinder assetfinder chaos dnsx httpx; do
     check_tool "$tool"
 done
+
+# Optional tools
+check_tool_optional crt
+check_tool_optional figlet
 
 # Handle output directory
 if [ -d "$dir_name" ]; then
@@ -66,19 +81,35 @@ assetfinder --subs-only "$domain" > assetfinder.txt
 echo "[✔] Analyzing Technologies..."
 
 chaos -d "$domain" -key "$CHAOS_API_KEY" -silent > chaos.txt
-echo "[✔] Collecting Informations..."
 
-crt -s "$domain" > crt.txt
+# Optional: crt.sh certificate transparency
+echo "[✔] Collecting Informations..."
+if command -v crt &>/dev/null; then
+    crt -s "$domain" > crt.txt
+else
+    echo "[!] crt not available, skipping certificate transparency lookup"
+    touch crt.txt
+fi
 echo "[✔] Deep Scanning..."
 
-sort -u subfinder.txt assetfinder.txt chaos.txt crt.txt > alldomains.txt
+# Merge only existing source files
+source_files=()
+for f in subfinder.txt assetfinder.txt chaos.txt crt.txt; do
+    [ -s "$f" ] && source_files+=("$f")
+done
+if [ ${#source_files[@]} -gt 0 ]; then
+    sort -u "${source_files[@]}" > alldomains.txt
+else
+    echo "[!] No subdomain sources produced results"
+    touch alldomains.txt
+fi
 rm -f subfinder.txt assetfinder.txt chaos.txt crt.txt
 echo "[✔] Checking IP & CNAME records..."
 
 dnsx -l alldomains.txt -silent -o live.txt > /dev/null 2>&1
 echo "[✔] Final Evalution..."
 
-"$HOME/go/bin/httpx" -sc -title -tech-detect -ip -cname -probe -silent -json -o httpx.json -l live.txt > /dev/null 2>&1
+httpx -sc -title -tech-detect -ip -cname -probe -silent -json -o httpx.json -l live.txt > /dev/null 2>&1
 
 # ========================[ FINISH ]========================
 

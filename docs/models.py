@@ -98,6 +98,8 @@ class TeamMember(models.Model):
     name = models.CharField(max_length=120)
     role = models.CharField(max_length=120)
     email = models.EmailField(blank=True, default="")
+    linkedin = models.URLField(blank=True, default="", help_text="LinkedIn profile URL")
+    github = models.URLField(blank=True, default="", help_text="GitHub profile URL")
     photo = models.BinaryField(null=True, blank=True, editable=True)  # JPEG, square, resized in the browser
     photo_updated_at = models.DateTimeField(null=True, blank=True)
     order = models.PositiveIntegerField(default=0, db_index=True)

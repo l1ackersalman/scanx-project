@@ -86,6 +86,7 @@
   <header class="mcp-head">
     <h1>AI analysis</h1>
     <p>Let an AI read your scan results, map possible attack vectors and save a report to <a href="{% url 'scanner:reports' %}">Reports</a>. Pick whichever way suits you — all three use the same scanX tools and data.</p>
+    <p style="margin-top: var(--sx-space-3);"><strong>OpenCode users:</strong> your setup is highlighted first in <a href="#setup">Set up your AI client</a>.</p>
     <ul class="toc" aria-label="On this page">
       <li><a href="#ways">Three ways</a></li>
       <li><a href="#builtin">No AI? Use ours</a></li>
@@ -109,7 +110,7 @@
           <thead><tr><th scope="col">Way</th><th scope="col">Whose AI</th><th scope="col">Best for</th><th scope="col">Setup</th></tr></thead>
           <tbody>
             <tr><td class="wrap"><a href="#builtin"><strong>scanX AI</strong></a></td><td class="wrap">Ours, on the scanX server</td><td class="wrap">A quick report without any AI account</td><td class="wrap">None — one button</td></tr>
-            <tr><td class="wrap"><a href="#setup"><strong>MCP</strong></a></td><td class="wrap">Yours: Claude, Cursor, VS Code Copilot…</td><td class="wrap">Chatting with your data and steering the analysis</td><td class="wrap">Connect + paste one config</td></tr>
+            <tr><td class="wrap"><a href="#setup"><strong>MCP</strong></a></td><td class="wrap">Yours: <strong>OpenCode</strong>, Cursor, VS Code Copilot, Claude…</td><td class="wrap">Chatting with your data and steering the analysis</td><td class="wrap">Connect + paste one config</td></tr>
             <tr><td class="wrap"><a href="#rest"><strong>REST API</strong></a></td><td class="wrap">Yours: any agent, framework or script</td><td class="wrap">Custom agents (LangChain, n8n, GPT Actions, your own code)</td><td class="wrap">Connect + HTTP calls</td></tr>
           </tbody>
         </table>
@@ -226,6 +227,27 @@
         <p>Run once in a terminal:</p>
         <div class="snippet"><pre><code id="cfg-claude-code">claude mcp add --transport http {{ server_name }} {{ endpoint_url }} --header "Authorization: Bearer {{ token }}"</code></pre><button type="button" class="btn-ghost btn-sm copy" data-copy="cfg-claude-code">Copy</button></div>
         <p>Check it with <code>claude mcp list</code> — scanx should show as connected.</p>
+      </div>
+    </details>
+
+    <details class="client" open>
+      <summary>OpenCode <span>~/.config/opencode/mcp.json</span></summary>
+      <div class="client-body">
+        <p>Edit <code>~/.config/opencode/mcp.json</code> (or run <code>opencode mcp add</code>):</p>
+        <div class="snippet"><pre><code id="cfg-opencode">{
+  "mcpServers": {
+    "{{ server_name }}": {
+      "type": "http",
+      "url": "{{ endpoint_url }}",
+      "headers": { "Authorization": "Bearer {{ token }}" }
+    }
+  }
+}</code></pre><button type="button" class="btn-ghost btn-sm copy" data-copy="cfg-opencode">Copy</button></div>
+        <p>Or use CLI:</p>
+        <div class="snippet"><pre><code id="cfg-opencode-cli">opencode mcp add {{ server_name }} \
+  --url {{ endpoint_url }} \
+  --token {{ token }}</code></pre><button type="button" class="btn-ghost btn-sm copy" data-copy="cfg-opencode-cli">Copy</button></div>
+        <p>Verify with <code>opencode mcp list</code> — scanx should show as connected.</p>
       </div>
     </details>
 

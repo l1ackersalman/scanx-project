@@ -21,7 +21,7 @@ from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from django.core.paginator import Paginator
 
-from .models import Scan, Program
+from .models import Scan, Program, DiscoveredSubdomain, Finding
 
 logger = logging.getLogger(__name__)
 
@@ -296,6 +296,17 @@ class ScanExecutor:
                     stats = self._parse_statistics(script_out_dir)
                     httpx_results = self._parse_httpx_results(script_out_dir)
                     stats["httpx_results"] = httpx_results
+
+                    # Parse alldomains.txt for deduplication
+                    alldomains = []
+                    alldomains_file = script_out_dir / "alldomains.txt"
+                    if alldomains_file.exists():
+                        alldomains = [line.strip() for line in alldomains_file.read_text().splitlines() if line.strip()]
+
+                    # Upsert discovered subdomains for global unique counts
+                    new_count, _ = DiscoveredSubdomain.upsert_from_scan(self.scan, httpx_results, alldomains)
+                    stats["new_subdomains"] = new_count
+
                     # scanx.sh hides tool errors, so a broken step still exits 0.
                     # Live hosts but no HTTP output means httpx did not run.
                     httpx_file = script_out_dir / "httpx.json"
@@ -308,7 +319,7 @@ class ScanExecutor:
                             "(python manage.py check_tools) and scan again."
                         )
                     self.scan.mark_completed(**stats)
-                    logger.info(f"Scan {self.scan.id} completed successfully")
+                    logger.info(f"Scan {self.scan.id} completed successfully (new: {new_count})")
                 else:
                     error = "Scan completed but output directory not found"
                     logger.error(error)
@@ -438,7 +449,12 @@ def get_program_statistics(program: Program) -> dict:
     pending_scans = scans_qs.filter(status=Scan.Status.PENDING).count()
     cancelled_scans = scans_qs.filter(status=Scan.Status.CANCELLED).count()
 
-    # Group scans by domain; take MAX of each metric per domain
+    # Get deduplicated stats per domain from DiscoveredSubdomain
+    domain_unique_stats = {}
+    for domain in scans_qs.values_list("domain", flat=True).distinct():
+        domain_unique_stats[domain] = DiscoveredSubdomain.get_unique_stats(domain)
+
+    # Group scans by domain for latest_scan and technologies
     domain_scans: dict[str, list[Scan]] = defaultdict(list)
     for scan in scans_qs:
         domain_scans[scan.domain].append(scan)
@@ -447,14 +463,15 @@ def get_program_statistics(program: Program) -> dict:
     all_technologies: set[str] = set()
     for domain, scans in domain_scans.items():
         latest_scan = max(scans, key=lambda s: s.created_at)
+        unique = domain_unique_stats.get(domain, {})
         domain_stats.append(
             {
                 "domain": domain,
                 "latest_scan": latest_scan,
-                "total_subdomains": max((s.total_subdomains or 0 for s in scans), default=0),
-                "live_subdomains": max((s.live_subdomains or 0 for s in scans), default=0),
-                "http_success": max((s.http_success or 0 for s in scans), default=0),
-                "http_failed": max((s.http_failed or 0 for s in scans), default=0),
+                "total_subdomains": unique.get("total_unique_subdomains", 0),
+                "live_subdomains": unique.get("unique_live_subdomains", 0),
+                "http_success": unique.get("unique_http_success", 0),
+                "http_failed": unique.get("unique_http_failed", 0),
             }
         )
 
@@ -500,10 +517,11 @@ def get_assets_overview() -> dict:
     """
     Return aggregate statistics across all programs and scans
     for the Assets overview page.
+    Uses deduplicated counts from DiscoveredSubdomain.
     """
     total_programs = Program.objects.count()
 
-    # One aggregate query instead of loading every scan (and its JSON results) 4 times
+    # Scan operation counts (these are fine as sums)
     counts = Scan.objects.aggregate(
         total_scans=Count("id"),
         completed_scans=Count("id", filter=Q(status=Scan.Status.COMPLETED)),
@@ -512,36 +530,24 @@ def get_assets_overview() -> dict:
         pending_scans=Count("id", filter=Q(status=Scan.Status.PENDING)),
         cancelled_scans=Count("id", filter=Q(status=Scan.Status.CANCELLED)),
         total_targets=Count("domain", distinct=True),
-        total_subdomains=Sum("total_subdomains"),
-        live_subdomains=Sum("live_subdomains"),
-        http_success=Sum("http_success"),
-        http_failed=Sum("http_failed"),
     )
-    total_scans = counts["total_scans"]
-    completed_scans = counts["completed_scans"]
-    running_scans = counts["running_scans"]
-    failed_scans = counts["failed_scans"]
-    pending_scans = counts["pending_scans"]
-    cancelled_scans = counts["cancelled_scans"]
-    total_targets = counts["total_targets"]
-    total_subdomains = counts["total_subdomains"] or 0
-    live_subdomains = counts["live_subdomains"] or 0
-    http_success = counts["http_success"] or 0
-    http_failed = counts["http_failed"] or 0
+
+    # Deduplicated subdomain/HTTP stats from DiscoveredSubdomain
+    unique_stats = DiscoveredSubdomain.get_unique_stats()
 
     return {
         "total_programs": total_programs,
-        "total_scans": total_scans,
-        "completed_scans": completed_scans,
-        "running_scans": running_scans,
-        "failed_scans": failed_scans,
-        "pending_scans": pending_scans,
-        "cancelled_scans": cancelled_scans,
-        "total_targets": total_targets,
-        "total_subdomains": total_subdomains,
-        "live_subdomains": live_subdomains,
-        "http_success": http_success,
-        "http_failed": http_failed,
+        "total_scans": counts["total_scans"],
+        "completed_scans": counts["completed_scans"],
+        "running_scans": counts["running_scans"],
+        "failed_scans": counts["failed_scans"],
+        "pending_scans": counts["pending_scans"],
+        "cancelled_scans": counts["cancelled_scans"],
+        "total_targets": counts["total_targets"],
+        "total_subdomains": unique_stats["total_unique_subdomains"],
+        "live_subdomains": unique_stats["unique_live_subdomains"],
+        "http_success": unique_stats["unique_http_success"],
+        "http_failed": unique_stats["unique_http_failed"],
     }
 
 
@@ -607,38 +613,49 @@ def get_technology_breakdown(
 def get_programs_with_stats() -> list[dict]:
     """
     Return all programs with aggregate statistics for the programs listing page.
+    Uses deduplicated counts from DiscoveredSubdomain.
     """
-    # Two queries in total (was ~8 per organization, plus every scan's JSON).
-    # Same numbers as get_program_statistics: per-domain MAX, summed per program.
+    # Get scan operation counts per program
     rows = Scan.objects.filter(program__isnull=False).values(
         "program_id", "domain", "status", "completed_at",
-        "total_subdomains", "live_subdomains", "http_success",
     )
     per_program: dict[int, dict] = defaultdict(lambda: {
-        "domains": defaultdict(lambda: [0, 0, 0]), "scans": 0, "completed": 0, "last": None,
+        "domains": set(), "scans": 0, "completed": 0, "last": None,
     })
     for r in rows:
         p = per_program[r["program_id"]]
         p["scans"] += 1
-        d = p["domains"][r["domain"]]
-        d[0] = max(d[0], r["total_subdomains"] or 0)
-        d[1] = max(d[1], r["live_subdomains"] or 0)
-        d[2] = max(d[2], r["http_success"] or 0)
+        p["domains"].add(r["domain"])
         if r["status"] == Scan.Status.COMPLETED:
             p["completed"] += 1
             if r["completed_at"] and (p["last"] is None or r["completed_at"] > p["last"]):
                 p["last"] = r["completed_at"]
 
+    # Get deduplicated stats for all domains in one query
+    all_domains = set()
+    for p in per_program.values():
+        all_domains.update(p["domains"])
+    
+    domain_unique_stats = {}
+    for domain in all_domains:
+        domain_unique_stats[domain] = DiscoveredSubdomain.get_unique_stats(domain)
+
     results = []
     for program in Program.objects.all().order_by("-created_at"):
         p = per_program.get(program.id)
-        domains = p["domains"].values() if p else []
+        domains = p["domains"] if p else set()
+        
+        # Sum deduplicated stats across program's domains
+        total_subdomains = sum(domain_unique_stats[d].get("total_unique_subdomains", 0) for d in domains)
+        live_subdomains = sum(domain_unique_stats[d].get("unique_live_subdomains", 0) for d in domains)
+        http_success = sum(domain_unique_stats[d].get("unique_http_success", 0) for d in domains)
+
         results.append(
             {
                 "scan": program,
-                "total_subdomains": sum(d[0] for d in domains),
-                "live_subdomains": sum(d[1] for d in domains),
-                "http_success": sum(d[2] for d in domains),
+                "total_subdomains": total_subdomains,
+                "live_subdomains": live_subdomains,
+                "http_success": http_success,
                 "scan_count": p["scans"] if p else 0,
                 "completed_scans": p["completed"] if p else 0,
                 "last_scanned": p["last"] if p else None,
