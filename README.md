@@ -8,7 +8,6 @@
 
 ---
 
-
 ## 🎯 Project Overview
 
 **scanX** is a Django-based web application for authorized security reconnaissance. It runs a proven Bash recon pipeline (`scanner/scanx.sh`: subfinder, assetfinder, chaos, crt, dnsx, httpx) through a background worker process, then lets an AI turn the results into an attack-vector report — using scanX's built-in AI (NVIDIA Nemotron, Anthropic Claude, or OpenAI) or your own AI agent over **MCP** (Model Context Protocol) or a **REST API**.
