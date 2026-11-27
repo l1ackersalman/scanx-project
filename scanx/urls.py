@@ -10,4 +10,5 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("docs/", include("docs.urls")),
     path("", include("scanner.urls")),
+    path("docs/", include("docs_app.urls")),
 ]
