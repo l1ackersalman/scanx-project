@@ -65,30 +65,30 @@ The application is designed for portability, security, and incremental developme
 ```mermaid
 flowchart TD
     %% User Layer
-    U[User / Browser]:::user
-    A[AI Agent / MCP Client]:::agent
+    U["User / Browser"]:::user
+    A["AI Agent / MCP Client"]:::agent
     
     %% Web Layer
-    U -->|HTTP| W[Django Web App]:::web
-    A -->|Bearer Token| M[/api/mcp MCP Endpoint]:::api
-    A -->|REST| R[/api/v1 REST API]:::api
+    U -->|HTTP| W["Django Web App"]:::web
+    A -->|Bearer Token| M["/api/mcp MCP Endpoint"]:::api
+    A -->|REST| R["/api/v1 REST API"]:::api
     
     %% Django internals
-    W --> V[Views & Templates]:::django
-    V --> S[(SQLite / PostgreSQL)]:::db
-    W --> C[Scan Claim Queue]:::queue
+    W --> V["Views & Templates"]:::django
+    V --> S[("SQLite / PostgreSQL")]:::db
+    W --> C["Scan Claim Queue"]:::queue
     
     %% MCP / REST
-    M --> T[MCP Tool Registry]:::mcp
+    M --> T["MCP Tool Registry"]:::mcp
     R --> T
     T --> S
     
     %% Worker
-    C -->|polls every 2s| WK[Background Worker]:::worker
-    WK -->|claims PENDING scan| EX[ScanExecutor]:::exec
+    C -->|polls every 2s| WK["Background Worker"]:::worker
+    WK -->|claims PENDING scan| EX["ScanExecutor"]:::exec
     
     %% Scanner
-    EX -->|subprocess, no shell=True| SH[scanx.sh Bash Scanner]:::scanner
+    EX -->|subprocess, no shell=True| SH["scanx.sh Bash Scanner"]:::scanner
     SH -->|subfinder, assetfinder, chaos, crt,| TOOLS1[(External Recon Tools)]:::tools
     SH -->|dnsx, httpx| TOOLS1
     
@@ -97,14 +97,14 @@ flowchart TD
     EX -->|parse stats + httpx results| S
     
     %% Post-scan
-    S -->|completed| PC[Passive Security Checks]:::check
-    S -->|completed| AI[AI Report Thread]:::ai
-    PC --> F[(Findings Table)]:::db
-    AI --> Rep[(Reports Table)]:::db
+    S -->|completed| PC["Passive Security Checks"]:::check
+    S -->|completed| AI["AI Report Thread"]:::ai
+    PC --> F[("Findings Table")]:::db
+    AI --> Rep[("Reports Table")]:::db
     
     %% Monitoring
-    MON[Scheduled Monitors]:::mon -->|due| C
-    MON -->|webhook alert| WH[Slack / Discord / HTTPS]:::webhook
+    MON["Scheduled Monitors"]:::mon -->|due| C
+    MON -->|webhook alert| WH["Slack / Discord / HTTPS"]:::webhook
     
     %% Styling
     classDef user fill:#101113,stroke:#76b900,stroke-width:2px,color:#fff;
