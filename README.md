@@ -10,7 +10,9 @@
 
 ## 🎯 Project Overview
 
-**scanX** is a Django-based web application for authorized security reconnaissance. It runs a proven Bash recon pipeline (`scanner/scanx.sh`: subfinder, assetfinder, chaos, crt, dnsx, httpx) through a background worker process, then lets an AI turn the results into an attack-vector report — using scanX's built-in AI (NVIDIA Nemotron, Anthropic Claude, or OpenAI) or your own AI agent over **MCP** (Model Context Protocol) or a **REST API**.
+**scanX** is an advanced reconnaissance tool designed to help security researchers and bug bounty hunters to automate repetitive tasks and reduce the manual workload involved in black-box penetration testing and web application security testing. It runs a proven Bash recon pipeline (`scanner/scanx.sh`: subfinder, assetfinder, chaos, crt, dnsx, httpx) through a background worker process, then lets an AI turn the results into an attack-vector report — using scanX's built-in AI (NVIDIA Nemotron, Anthropic Claude, or OpenAI) or your own AI agent over **MCP** (Model Context Protocol) or a **REST API**.
+
+The tool can also integrate with an AI-based model to generate hypotheses about potential attack vectors, helping researchers reduce the time and effort required for attack vector mapping.
 
 The application is designed for portability, security, and incremental development, with scan data kept separate from source code and all secrets managed through environment variables.
 
@@ -85,6 +87,13 @@ flowchart TD
     TECH --> AI[AI Model Analysis]:::ai
     AI --> HYP[Attack-Vector Hypotheses]:::output
 
+    %% MCP Integration
+    MCP["MCP Server (/api/mcp)"]:::mcp
+    AGENT["External AI Agent"]:::agent
+    AGENT -->|Bearer Token| MCP
+    MCP --> AI
+    MCP --> HYP
+
     %% Styling
     classDef user fill:#101113,stroke:#76b900,stroke-width:2px,color:#fff;
     classDef input fill:#181a1d,stroke:#35b779,stroke-width:2px,color:#fff;
@@ -95,6 +104,8 @@ flowchart TD
     classDef js fill:#181a1d,stroke:#9ba1a9,stroke-width:2px,color:#fff;
     classDef ai fill:#181a1d,stroke:#76b900,stroke-width:2px,color:#fff;
     classDef output fill:#181a1d,stroke:#e35d6a,stroke-width:2px,color:#fff;
+    classDef mcp fill:#181a1d,stroke:#8fcc00,stroke-width:2px,color:#fff;
+    classDef agent fill:#181a1d,stroke:#e6a23c,stroke-width:2px,color:#fff;
 
     linkStyle default stroke:#2b2e33,stroke-width:1px;
 ```
