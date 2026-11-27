@@ -6,8 +6,6 @@
 [![Django](https://img.shields.io/badge/Django-5.x-092E20?logo=django&logoColor=white)](https://djangoproject.com)
 [![MCP](https://img.shields.io/badge/MCP-Compatible-purple)](https://modelcontextprotocol.io)
 
-> ⚠️ **Only scan domains you own or have written permission to test.** This tool is for authorized security reconnaissance only.
-
 ---
 
 ## 🎯 Project Overview
