@@ -4,6 +4,7 @@
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://python.org)
 [![Django](https://img.shields.io/badge/Django-5.x-092E20?logo=django&logoColor=white)](https://djangoproject.com)
+
 [![MCP](https://img.shields.io/badge/MCP-Compatible-purple)](https://modelcontextprotocol.io)
 
 ---
@@ -133,6 +134,3 @@ cp .env.example .env
 ## 🔒 Security
 
 Only scan domains you own or have written permission to test. Scanner is invoked with argument lists — never `shell=True`. Secrets live only in `.env`.
-
----
-
