@@ -1,281 +1,293 @@
 # scanX
 
-![scanX Logo](static/images/scanx-logo.png)
-
 **Authorized attack-surface reconnaissance with AI analysis.**
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://python.org)
 [![Django](https://img.shields.io/badge/Django-5.x-092E20?logo=django&logoColor=white)](https://djangoproject.com)
-[![Tests](https://img.shields.io/badge/Tests-139%20passing-brightgreen)](scanner/tests/)
 [![MCP](https://img.shields.io/badge/MCP-Compatible-purple)](https://modelcontextprotocol.io)
 
-scanX runs a proven Bash recon pipeline (`scanner/scanx.sh`: subfinder, assetfinder, chaos, crt, dnsx, httpx) from a web app, then lets an AI turn the results into an **attack-vector report** — using scanX's built-in AI, or your own AI agent over **MCP** or a **REST API**.
-
-> ⚠️ **Only scan domains you own or have written permission to test.**
+> ⚠️ **Only scan domains you own or have written permission to test.** This tool is for authorized security reconnaissance only.
 
 ---
 
-## ✨ What you can do
+## 🎯 Project Overview
+
+**scanX** is a Django-based web application for authorized security reconnaissance. It runs a proven Bash recon pipeline (`scanner/scanx.sh`: subfinder, assetfinder, chaos, crt, dnsx, httpx) through a background worker process, then lets an AI turn the results into an attack-vector report — using scanX's built-in AI (NVIDIA Nemotron, Anthropic Claude, or OpenAI) or your own AI agent over **MCP** (Model Context Protocol) or a **REST API**.
+
+The application is designed for portability, security, and incremental development, with scan data kept separate from source code and all secrets managed through environment variables.
+
+---
+
+## ✨ Features
 
 | Feature | Description |
 |---------|-------------|
-| **Scan a domain** | Paste a domain or URL; follow live scanner output; get subdomains, live hosts, HTTP status, titles, technologies, IPs and CNAMEs. |
-| **Download results** | `subdomains.txt`, `live.txt`, `httpx.json`, the scanner log — or everything as one `.zip`. |
-| **AI attack-vector report** | One click. The AI reads the scan with scanX's tools, maps attack vectors to MITRE ATT&CK, rates them, and saves a report with a **risk level** (Critical / High / Medium / Low). |
-| **AI "what changed?"** | Compares a scan with the previous scan of the same domain and explains new exposures and what was fixed. |
-| **Ask the report** | Follow-up questions on any report ("Which host do we fix first?"); the AI checks the scan data before answering. |
-| **Live AI progress** | See each step the AI takes ("Reading live hosts…", "Comparing with the previous scan…") and a live timer. |
-| **Bring your own agent** | Connect **OpenCode**, Claude, Cursor, VS Code Copilot or any MCP client — or call the REST API from any agent or script. Reports they save appear in **Reports**. |
-| **History, organizations, assets** | Every scan grouped by organization, with technology and asset overviews. |
+| **Domain scanning** | Paste a domain or URL; follow live scanner output; get subdomains, live hosts, HTTP status, titles, technologies, IPs, and CNAMEs. |
+| **Background execution** | Scans run in a separate worker process (`python manage.py worker`), never inside a Django HTTP request. |
+| **Live log streaming** | Poll-based live output streaming so users can watch scans progress in real time. |
+| **Scan status tracking** | Pending → Running → Completed / Failed / Cancelled, with duration and error messages. |
+| **Download results** | `subdomains.txt`, `live.txt`, `httpx.json`, scanner log — or everything as one `.zip`. |
+| **AI attack-vector report** | One-click AI analysis mapping attack vectors to MITRE ATT&CK, with risk level (Critical/High/Medium/Low). |
+| **AI "what changed?"** | Compares a scan with the previous scan of the same domain and explains new exposures and fixes. |
+| **Ask the report** | Follow-up questions on any report; the AI checks scan data before answering. |
+| **Live AI progress** | See each step the AI takes and a live timer while reports generate. |
+| **Bring your own agent** | Connect OpenCode, Claude Desktop, Cursor, VS Code Copilot, or any MCP client via `/api/mcp`. |
+| **REST API** | Same tools available over plain HTTPS + JSON with OpenAPI 3.1 spec at `/api/v1/openapi.json`. |
+| **Organizations & scope** | Group scans by authorized organization with include/exclude scope rules. |
+| **Findings triage** | CVE/KEV/EPSS, SPF/DMARC, TLS, subdomain takeover, Wayback URLs, open ports, JS secrets — triageable with status and notes. |
+| **Vulnerability scanning** | Optional nuclei checks (active testing, requires explicit authorization). |
+| **Screenshots & PDF** | Headless Chromium screenshots of live hosts and PDF export of reports. |
+| **Scheduled monitoring** | Daily/weekly re-scans with webhook alerts (Slack/Discord/generic). |
+| **Live docs portal** | `/docs` documentation portal with live KPIs, feature matrix, and admin editor. |
 
 ---
 
-## 🤖 Three ways to use AI
+## 🛠 Technologies
 
-| Way | Whose AI | Setup |
-|-----|----------|-------|
-| **scanX AI** | The server's (Claude, OpenAI or NVIDIA Nemotron — whichever key is configured) | None: **Generate AI report** on a scan, **New AI report** on Reports, or the box on **AI Analysis** |
-| **MCP** | The user's own (Claude Desktop/Code, Cursor, VS Code Copilot, **OpenCode**…) | **AI Analysis → Connect** gives a token and ready-to-paste config for `https://<host>/api/mcp` |
-| **REST API** | The user's own agent, framework or script | Same token; `GET /api/v1/tools`, `POST /api/v1/tools/<name>`, OpenAPI at `/api/v1/openapi.json` |
-
-All three use the same tools: `get_organization`, `list_scans`, `get_scan`, `list_hosts`, `search_hosts`, `list_technologies`, `diff_scans`, `list_reports`, `save_report`. A token only sees **one organization's** scans. Full user guide: the **AI Analysis** page (`/mcp/`) in the app.
+| Layer | Technology |
+|-------|------------|
+| **Backend** | Python 3.10+, Django 5.x |
+| **Database** | SQLite (default), PostgreSQL via `DATABASE_URL` |
+| **Recon tools (Bash)** | subfinder, assetfinder, chaos, crt, dnsx, httpx, figlet |
+| **Security checks** | nuclei, naabu, katana, dnspython, Playwright (Chromium) |
+| **AI providers** | NVIDIA NIM (Nemotron), Anthropic Claude, OpenAI |
+| **Agent protocol** | Model Context Protocol (Streamable HTTP, JSON-RPC 2.0) |
+| **REST API** | OpenAPI 3.1, Bearer token auth |
+| **Frontend** | Server-rendered Django templates, vanilla JavaScript, custom CSS |
+| **Styling** | Dark-first design, lime-green accent, Inter + JetBrains Mono fonts |
+| **Task queue** | Custom background worker with file-lock single-instance guarantee |
+| **Deployment** | gunicorn, nginx, WhiteNoise, systemd |
 
 ---
 
-## 🏗 Architecture
+## 🏗 System Architecture / Flowchart
 
+```mermaid
+flowchart TD
+    %% User Layer
+    U[User / Browser]:::user
+    A[AI Agent / MCP Client]:::agent
+    
+    %% Web Layer
+    U -->|HTTP| W[Django Web App]:::web
+    A -->|Bearer Token| M[/api/mcp MCP Endpoint]:::api
+    A -->|REST| R[/api/v1 REST API]:::api
+    
+    %% Django internals
+    W --> V[Views & Templates]:::django
+    V --> S[(SQLite / PostgreSQL)]:::db
+    W --> C[Scan Claim Queue]:::queue
+    
+    %% MCP / REST
+    M --> T[MCP Tool Registry]:::mcp
+    R --> T
+    T --> S
+    
+    %% Worker
+    C -->|polls every 2s| WK[Background Worker]:::worker
+    WK -->|claims PENDING scan| EX[ScanExecutor]:::exec
+    
+    %% Scanner
+    EX -->|subprocess, no shell=True| SH[scanx.sh Bash Scanner]:::scanner
+    SH -->|subfinder, assetfinder, chaos, crt,| TOOLS1[(External Recon Tools)]:::tools
+    SH -->|dnsx, httpx| TOOLS1
+    
+    %% Results flow
+    SH -->|alldomains.txt, live.txt, httpx.json| S
+    EX -->|parse stats + httpx results| S
+    
+    %% Post-scan
+    S -->|completed| PC[Passive Security Checks]:::check
+    S -->|completed| AI[AI Report Thread]:::ai
+    PC --> F[(Findings Table)]:::db
+    AI --> Rep[(Reports Table)]:::db
+    
+    %% Monitoring
+    MON[Scheduled Monitors]:::mon -->|due| C
+    MON -->|webhook alert| WH[Slack / Discord / HTTPS]:::webhook
+    
+    %% Styling
+    classDef user fill:#101113,stroke:#76b900,stroke-width:2px,color:#fff;
+    classDef agent fill:#181a1d,stroke:#76b900,stroke-width:2px,color:#fff;
+    classDef web fill:#181a1d,stroke:#35b779,stroke-width:2px,color:#fff;
+    classDef api fill:#202327,stroke:#e6a23c,stroke-width:2px,color:#fff;
+    classDef django fill:#092E20,stroke:#fff,stroke-width:2px,color:#fff;
+    classDef db fill:#181a1d,stroke:#fff,stroke-width:2px,color:#fff;
+    classDef queue fill:#181a1d,stroke:#e35d6a,stroke-width:2px,color:#fff;
+    classDef worker fill:#181a1d,stroke:#76b900,stroke-width:2px,color:#fff;
+    classDef exec fill:#202327,stroke:#76b900,stroke-width:2px,color:#fff;
+    classDef scanner fill:#181a1d,stroke:#35b779,stroke-width:2px,color:#fff;
+    classDef tools fill:#181a1d,stroke:#9ba1a9,stroke-width:2px,color:#fff;
+    classDef check fill:#202327,stroke:#35b779,stroke-width:2px,color:#fff;
+    classDef ai fill:#181a1d,stroke:#76b900,stroke-width:2px,color:#fff;
+    classDef mon fill:#202327,stroke:#e6a23c,stroke-width:2px,color:#fff;
+    classDef webhook fill:#202327,stroke:#e35d6a,stroke-width:2px,color:#fff;
+    classDef mcp fill:#202327,stroke:#8fcc00,stroke-width:2px,color:#fff;
+
+    linkStyle default stroke:#2b2e33,stroke-width:1px;
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              scanX Architecture                              │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  ┌─────────────┐    ┌──────────────────────────────────────────────────┐   │
-│  │   Browser   │    │              Django Web Application               │   │
-│  │             │───►│  ┌──────────┐  ┌──────────┐  ┌────────────────┐  │   │
-│  └─────────────┘    │  │  Views   │  │  /api/v1 │  │   /api/mcp     │  │   │
-│                     │  │ (HTMX)   │  │  (REST)  │  │  (MCP JSON-RPC)│  │   │
-│                     │  └────┬─────┘  └────┬─────┘  └───────┬────────┘  │   │
-│                     │       │            │            │           │       │
-│                     │  ┌───▼────────────▼────────────▼────────┐     │   │
-│                     │  │        SQLite / PostgreSQL            │     │   │
-│                     │  │  (Scans, Orgs, Findings, Reports)     │     │   │
-│                     │  └──────────────────────────────────────┘     │   │
-│                     └──────────────────────────────────────────────┘   │
-│                                    │                                    │
-│                    ┌───────────────┼───────────────┐                   │
-│                    ▼               ▼               ▼                   │
-│           ┌───────────────┐ ┌───────────────┐ ┌───────────────┐        │
-│           │  Scan Worker  │ │  AI Worker    │ │  MCP/REST     │        │
-│           │  (manage.py   │ │  (Thread)     │ │  Clients      │        │
-│           │   worker)     │ │               │ │               │        │
-│           └───────┬───────┘ └───────┬───────┘ └───────┬───────┘        │
-│                   │                 │                 │                  │
-│           ┌───────▼─────────────────▼─────────────────▼───────┐         │
-│           │              External Recon Tools                  │         │
-│           │  subfinder  assetfinder  chaos  crt  dnsx  httpx  │         │
-│           └────────────────────────────────────────────────────┘         │
-│                                                                         │
-└─────────────────────────────────────────────────────────────────────────┘
-```
 
-### Key Design Principles
+### Architecture Summary
 
-- **Scans run only in the worker** — one at a time; a second worker refuses to start (file lock)
-- **Cancel & timeouts stop the scanner AND every tool it started** (process group kill)
-- **Scan output isolated**: `SCANX_DATA_DIR/<scan_id>/<domain>/` plus `live.log`
-- **AI report text rendered from Markdown and sanitized** — agent output can't inject scripts
-- **MCP/REST tokens stored hashed**, scoped to one organization, revocable any time
-- **Secrets only in `.env`** — AI key never sent to browser
+1. **User / AI Agent** interacts with the Django web app via HTTP, or connects directly to the MCP/REST API with a bearer token.
+2. **Django Views** handle scan initiation, validation, history, results display, downloads, and AI report generation.
+3. **Background Worker** polls for pending scans (one at a time, enforced by file lock) and executes `scanx.sh` as a subprocess with no `shell=True`.
+4. **External Recon Tools** (subfinder, assetfinder, chaos, crt, dnsx, httpx) produce subdomain and HTTP probe results stored under `SCANX_DATA_DIR/<scan_id>/`.
+5. **Post-scan pipeline** runs passive security checks (CVE, email, TLS, takeover, Wayback) and optionally active checks (ports, JS secrets, nuclei) — all requiring explicit authorization for active testing.
+6. **AI Report Thread** generates attack-vector reports using the same MCP tools available to external agents.
+7. **Scheduled Monitors** re-scan domains daily/weekly and send webhook alerts when risk thresholds are met.
 
 ---
 
 ## 🚀 Quick Start (Linux / WSL)
 
 ```bash
+# 1. Clone the repository
 git clone <repo-url> scanX && cd scanX
-./scripts/install.sh        # venv, Python deps, Go recon tools, database
-cp .env.example .env        # if install.sh didn't, then edit it (see below)
-./scripts/start.sh          # web server + background worker
-# open http://localhost:8000
+
+# 2. Run the installer (creates venv, installs deps, installs Go tools, migrates DB)
+./scripts/install.sh
+
+# 3. Configure environment
+cp .env.example .env
+# Edit .env: set CHAOS_API_KEY, AI provider key, ALLOWED_HOSTS, etc.
+
+# 4. Start the web server + background worker
+./scripts/start.sh
+
+# 5. Open the UI
+# http://localhost:8000
 ```
 
 ### Recon Tools (installed by `install.sh` when Go is present)
 
-| Tool | Install |
-|------|---------|
-| subfinder | `go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest` |
-| assetfinder | `go install github.com/tomnomnom/assetfinder@latest` |
-| chaos | `go install github.com/projectdiscovery/chaos-client/cmd/chaos@latest` (needs `CHAOS_API_KEY`) |
-| crt | `go install github.com/cemulus/crt@latest` |
-| dnsx | `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest` |
-| httpx | `go install github.com/projectdiscovery/httpx/cmd/httpx@latest` |
-| figlet | `sudo apt install figlet` |
+| Tool | Purpose | Install |
+|------|---------|---------|
+| subfinder | Subdomain enumeration | `go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest` |
+| assetfinder | Subdomain enumeration | `go install github.com/tomnomnom/assetfinder@latest` |
+| chaos | Chaos dataset client | `go install github.com/projectdiscovery/chaos-client/cmd/chaos@latest` |
+| crt | Certificate transparency logs | `go install github.com/cemulus/crt@latest` |
+| dnsx | DNS resolution | `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest` |
+| httpx | HTTP probing | `go install github.com/projectdiscovery/httpx/cmd/httpx@latest` |
+| figlet | ASCII banner (optional) | `sudo apt install figlet` |
 
-Check them with `python manage.py check_tools --install-hints`.
+Verify with: `python manage.py check_tools --install-hints`
 
 ---
 
 ## ⚙️ Configuration (`.env`)
 
-`.env.example` lists every setting. The important ones:
+Create `.env` from `.env.example`. Never commit `.env`.
 
 ```bash
 # Django
-DEBUG=False                      # keep False on a public server
-SECRET_KEY=                      # empty = generated once into .secret_key
-ALLOWED_HOSTS=scanx.example.com,203.0.113.7
-CSRF_TRUSTED_ORIGINS=https://scanx.example.com
+DEBUG=False
+SECRET_KEY=                          # empty = auto-generated into .secret_key
+ALLOWED_HOSTS=localhost,127.0.0.1
+CSRF_TRUSTED_ORIGINS=
 
 # Scanner
-CHAOS_API_KEY=                   # from https://chaos.projectdiscovery.io/
+SCANX_DATA_DIR=./scan_data
+CHAOS_API_KEY=                       # from https://chaos.projectdiscovery.io/
+TOOLS_PATH=/usr/local/go/bin:$HOME/go/bin
+SCAN_TIMEOUT=3600
+SCAN_QUEUE_LIMIT=5
 
-# Built-in AI — set ONE key. A generic api_key also works; 
-# its prefix picks the provider (nvapi- = NVIDIA, sk-ant- = Anthropic, sk- = OpenAI).
-AI_PROVIDER=nvidia               # anthropic | openai | nvidia (empty = first key found)
+# Database
+DATABASE_URL=sqlite:///db.sqlite3
+
+# Built-in AI (set ONE provider key)
+AI_PROVIDER=nvidia                   # anthropic | openai | nvidia
 NVIDIA_API_KEY=nvapi-...
 AI_MODEL_NVIDIA=nvidia/nemotron-3-ultra-550b-a55b
 # ANTHROPIC_API_KEY= / AI_MODEL_ANTHROPIC=claude-opus-5-5
-# OPENAI_API_KEY=    / AI_MODEL_OPENAI=gpt-5
+# OPENAI_API_KEY= / AI_MODEL_OPENAI=gpt-5
 
-# Limits (the app is public; these protect your AI bill and the scan queue)
-AI_DAILY_LIMIT=30                # built-in reports per day
-AI_SCAN_COOLDOWN_MINUTES=10      # per scan and report type
-AI_QUESTION_DAILY_LIMIT=100
-SCAN_QUEUE_LIMIT=5
+# AI limits
+AI_DAILY_LIMIT=30
+AI_SCAN_COOLDOWN_MINUTES=10
+AI_MAX_TURNS=25
+AI_JOB_TIMEOUT=600
 ```
 
-`.env` is read at startup — restart (`./scripts/start.sh`) after changing it.
-
----
-
-## 🌐 Production (VPS)
-
-1. `DEBUG=False`, set `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` to your domain
-2. Web: `gunicorn scanx.wsgi:application --bind 127.0.0.1:8000 --workers 3` behind nginx with HTTPS. Static files served by WhiteNoise
-3. Worker: run `python manage.py worker` as a systemd service (`Restart=always`). **Exactly one worker**
-4. Optional: PostgreSQL via `DATABASE_URL`, and a persistent `SCANX_DATA_DIR`
-
-### Systemd Service Files
-
-```ini
-# /etc/systemd/system/scanx-web.service
-[Unit]
-Description=scanX Gunicorn Web Server
-After=network.target
-
-[Service]
-Type=notify
-User=www-data
-Group=www-data
-WorkingDirectory=/opt/scanX
-Environment=PATH=/opt/scanX/venv/bin:/usr/local/go/bin:/home/www-data/go/bin
-EnvironmentFile=/opt/scanX/.env
-ExecStart=/opt/scanX/venv/bin/gunicorn --bind 127.0.0.1:8000 --workers 3 --timeout 120 scanx.wsgi:application
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-
-# /etc/systemd/system/scanx-worker.service
-[Unit]
-Description=scanX Background Worker
-After=network.target
-
-[Service]
-Type=simple
-User=www-data
-Group=www-data
-WorkingDirectory=/opt/scanX
-Environment=PATH=/opt/scanX/venv/bin:/usr/local/go/bin:/home/www-data/go/bin
-EnvironmentFile=/opt/scanX/.env
-ExecStart=/opt/scanX/venv/bin/python manage.py worker --interval 2
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-```
+`.env` is read at startup — restart after changing it.
 
 ---
 
 ## 🔒 Security Notes
 
-- Domain input validated (RFC 1035) and shell metacharacters rejected; scanner called with argument list, **never `shell=True`**
-- Each scan runs in its own directory; downloads limited to a fixed allow-list of files
-- MCP/API tokens stored **hashed** (SHA-256), scoped to one organization, revocable any time
-- Secrets live only in `.env`; the AI key is **never sent to the browser**
-- The web UI has no login (public competition demo) — put behind auth for private data
-- CSP headers, CSRF protection, secure cookies in production
+- Domain input validated per RFC 1035; shell metacharacters and path traversal rejected.
+- Scanner invoked with argument list — **never `shell=True`**.
+- Each scan isolated in its own directory; downloads limited to a fixed allow-list.
+- MCP/REST tokens stored **hashed (SHA-256)**, scoped to one organization, revocable.
+- Secrets live only in `.env`; AI key is **never sent to the browser**.
+- AI report Markdown sanitized via nh3 allow-list (no scripts, inline styles, or event handlers).
+- Webhooks validated: HTTPS only, public hosts (SSRF protection).
+- Nuclei excludes intrusive/dos/fuzz/brute-force tags; interactsh disabled; rate-limited.
+- The web UI has no login (public demo) — put behind authentication for private data.
 
 ---
 
 ## 🧪 Development
 
 ```bash
-python manage.py test scanner      # 139 tests
+# Run tests
+python manage.py test scanner
+
+# Check external tools
 python manage.py check_tools --install-hints
-python manage.py worker --interval 2
+
+# Run worker once
+python manage.py worker --once
+
+# Prune old scans
+python manage.py prune_scans --keep-last=5 --older-than=30d --force
 ```
 
 ### Project Layout
 
 ```
 scanX/
-├── scanner/                 # Main app
-│   ├── models.py           # Scan, Program, Finding, Report, TeamMember, DiscoveredSubdomain
-│   ├── views.py            # Dashboard, scan detail, assets, docs, MCP, REST API
-│   ├── services.py         # ScanExecutor, stats aggregation, deduplication
-│   ├── mcp_http.py         # MCP endpoint + tool definitions
-│   ├── ai_agent.py         # Built-in AI (Claude/OpenAI/NVIDIA) with tool use
-│   ├── risk.py             # Risk level calculation (CVSS, KEV, EPSS)
-│   ├── checks/             # Security checks (CVE, email, TLS, takeover, etc.)
-│   ├── management/commands/worker.py  # Background worker
-│   └── migrations/
-├── docs/                    # /docs documentation portal
-├── core/validators.py       # Domain validation (RFC 1035 + shell safety)
-├── templates/               # Django templates
+├── scanner/                 # Main Django app
+│   ├── scanx.sh            # Original Bash recon scanner (source of truth)
+│   ├── models.py           # Scan, Program, Monitor, Finding, Report, etc.
+│   ├── views.py            # HTTP views, REST API, MCP endpoint
+│   ├── services.py         # ScanExecutor, log streaming, stats aggregation
+│   ├── mcp_http.py         # MCP Streamable HTTP endpoint + tool registry
+│   ├── ai_agent.py         # Built-in AI analyst (tool-use loop)
+│   ├── risk.py             # Risk level calculation from findings
+│   ├── scope.py            # Per-organization include/exclude scope rules
+│   ├── monitoring.py       # Scheduled re-scans + webhook alerts
+│   ├── screenshots.py      # Playwright headless Chromium screenshots
+│   ├── vulns.py            # nuclei vulnerability checks
+│   ├── pdf.py              # PDF export via Playwright
+│   ├── attack_graph.py     # MITRE ATT&CK graph from report findings
+│   ├── checks/             # Security checks: passive, active, cve, retest
+│   ├── management/         # worker, check_tools, prune_scans commands
+│   ├── templatetags/       # Sanitized Markdown filter
+│   └── tests/              # 13 test modules
+├── docs/                    # /docs documentation portal + proposal
+├── core/                    # Shared utilities (validators, middleware)
+├── scanx/                   # Django project settings
+├── templates/               # Django HTML templates
 ├── static/                  # CSS, JS, images
 ├── scripts/                 # install.sh, start.sh
-├── scanx/                   # Django project settings
-├── .env.example
-├── requirements.txt
-└── manage.py
+├── scan_data/               # Scan outputs (gitignored)
+├── .env                     # Runtime secrets (gitignored)
+├── .env.example             # Environment template
+├── manage.py, requirements.txt, README.md
 ```
 
 ---
 
-## 📊 Key Features in Detail
+## 🚀 Production (VPS)
 
-### Per-Scan Deduplication
-- `DiscoveredSubdomain` model tracks every unique `domain + subdomain` pair globally
-- First scan: all subdomains are "new"
-- Subsequent scans: only previously unseen subdomains increment `Scan.new_subdomains`
-- Global stats from `DiscoveredSubdomain.get_unique_stats()` — accurate unique counts
+1. Set `DEBUG=False`, configure `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`.
+2. Web: `gunicorn scanx.wsgi:application --bind 127.0.0.1:8000 --workers 3` behind nginx with HTTPS.
+3. Worker: run `python manage.py worker` as a systemd service (`Restart=always`). **Exactly one worker.**
+4. Optional: PostgreSQL via `DATABASE_URL`, persistent `SCANX_DATA_DIR`.
 
-### Live Documentation Portal (`/docs/`)
-- Pitch deck + technical docs with live data blocks (KPIs, tables, team grid)
-- Draft/publish workflow with full version history (30 versions/section)
-- Admin panel: drag-to-reorder, live data blocks, team photos, visibility scheduling
-- Exports: Markdown (`.md`) and PDF (via Playwright/Chromium)
-
-### MCP Integration
-- **OpenCode** (highlighted first), Cursor, VS Code, Claude Desktop/Code
-- Token created via `/mcp/` Connect button — shown once, stored hashed
-- Streamable HTTP transport at `/api/mcp`
-- 11 tools exposed: `list_scans`, `get_scan`, `list_hosts`, `search_hosts`, `list_technologies`, `diff_scans`, `list_findings`, `list_reports`, `get_report`, `list_programs`, `get_program`, `list_monitors`, `run_scan`, `save_report`
-
-### REST API
-- Same tools, plain HTTPS + JSON
-- OpenAPI 3.1 spec at `/api/v1/openapi.json`
-- Bearer token auth (same token as MCP)
-
-### Built-in AI Reports
-- Grounded tool-use: model calls same MCP tools an external agent would
-- Attack-vector report with MITRE ATT&CK mapping, risk level, attack graph
-- "Ask the report" follow-up questions
-- Change analysis: compares current scan with previous scan of same domain
-- AI chat across all scan data
+See the README for full systemd service examples.
 
 ---
 
@@ -286,12 +298,12 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 ## 🤝 Contributing
 
-1. Fork the repo
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Run tests (`python manage.py test scanner`)
-4. Commit changes (`git commit -m 'Add amazing feature'`)
-5. Push to branch (`git push origin feature/amazing-feature`)
-6. Open a Pull Request
+1. Fork the repo.
+2. Create a feature branch (`git checkout -b feature/amazing-feature`).
+3. Run tests (`python manage.py test scanner`).
+4. Commit changes (`git commit -m 'Add amazing feature'`).
+5. Push to branch (`git push origin feature/amazing-feature`).
+6. Open a Pull Request.
 
 ---
 
