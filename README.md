@@ -33,12 +33,14 @@ The application is designed for portability, security, and incremental developme
 | **AI "what changed?"** | Compares a scan with the previous scan of the same domain and explains new exposures and fixes. |
 | **Ask the report** | Follow-up questions on any report; the AI checks scan data before answering. |
 | **Bring your own agent** | Connect OpenCode, Claude Desktop, Cursor, VS Code Copilot, or any MCP client via `/api/mcp`. |
-| **REST API** | Same tools available over plain HTTPS + JSON with OpenAPI 3.1 spec at `/api/v1/openapi.json`. |
-| **Organizations & scope** | Group scans by authorized organization with include/exclude scope rules. |
-| **Findings triage** | CVE/KEV/EPSS, SPF/DMARC, TLS, subdomain takeover, Wayback URLs, open ports, JS secrets — triageable with status and notes. |
-| **Vulnerability scanning** | Optional nuclei checks (active testing, requires explicit authorization). |
+| **MCP server (Streamable HTTP)** | JSON-RPC 2.0 over HTTPS at `/api/mcp`; 11 read/write tools (`get_organization`, `list_scans`, `get_scan`, `list_hosts`, `search_hosts`, `list_technologies`, `diff_scans`, `list_vulnerabilities`, `list_findings`, `list_reports`, `save_report`); bearer token auth; organization-scoped tokens stored SHA-256 hashed and revocable. |
+| **REST API** | Same tools available over plain HTTPS + JSON with OpenAPI 3.1 spec at `/api/v1/openapi.json`; `GET /api/v1/tools`, `POST /api/v1/tools/<name>`. |
+| **Organizations & scope** | Group scans by authorized organization with include/exclude scope rules; scope validated before every scan and active check. |
+| **Findings triage** | CVE/KEV/EPSS, SPF/DMARC, TLS, subdomain takeover, Wayback URLs, open ports, JS secrets — triageable with status and notes; one-click retest. |
+| **Vulnerability scanning** | Optional nuclei checks (active testing, requires explicit authorization; excludes intrusive/dos/fuzz/bruteforce tags; interactsh disabled; rate-limited). |
 | **Screenshots & PDF** | Headless Chromium screenshots of live hosts and PDF export of reports. |
-| **Scheduled monitoring** | Daily/weekly re-scans with webhook alerts (Slack/Discord/generic). |
+| **Scheduled monitoring** | Daily/weekly re-scans with webhook alerts (Slack/Discord/generic HTTPS; SSRF-protected). |
+| **Portable & secure** | Install/start scripts; `.env` configuration; scan output isolated per-scan; no `shell=True`; secrets never in source code. |
 
 ---
 
@@ -51,12 +53,15 @@ The application is designed for portability, security, and incremental developme
 | **Recon tools (Bash)** | subfinder, assetfinder, chaos, crt, dnsx, httpx, figlet |
 | **Security checks** | nuclei, naabu, katana, dnspython, Playwright (Chromium) |
 | **AI providers** | NVIDIA NIM (Nemotron), Anthropic Claude, OpenAI |
-| **Agent protocol** | Model Context Protocol (Streamable HTTP, JSON-RPC 2.0) |
-| **REST API** | OpenAPI 3.1, Bearer token auth |
+| **Agent protocol** | Model Context Protocol (Streamable HTTP, JSON-RPC 2.0) at `/api/mcp` |
+| **MCP tools** | 11 tools: `get_organization`, `list_scans`, `get_scan`, `list_hosts`, `search_hosts`, `list_technologies`, `diff_scans`, `list_vulnerabilities`, `list_findings`, `list_reports`, `save_report` |
+| **REST API** | OpenAPI 3.1, Bearer token auth; `GET /api/v1/tools`, `POST /api/v1/tools/<name>`, `GET /api/v1/openapi.json` |
+| **Token security** | MCP/REST tokens stored SHA-256 hashed, organization-scoped, revocable any time |
 | **Frontend** | Server-rendered Django templates, vanilla JavaScript, custom CSS |
 | **Styling** | Dark-first design, lime-green accent, Inter + JetBrains Mono fonts |
 | **Task queue** | Custom background worker with file-lock single-instance guarantee |
 | **Deployment** | gunicorn, nginx, WhiteNoise, systemd |
+| **Installation** | `scripts/install.sh` (venv, deps, Go tools, migrations), `scripts/start.sh` (server + worker) |
 
 ---
 
